@@ -1,5 +1,13 @@
 # Changes
 
+## 0.4.1
+
+Maintenance. No API changes; extensions built against 0.4.0 run unchanged.
+
+- `Vm.invoke` reports a host-side failure as a `Diagnostic.Kind.HOST_THREW` diagnostic before returning `UNKNOWN` (the return value and the "never throws" contract are unchanged; consumers with a diagnostics list gain the signal).
+- Published POM description typo fixed ("dalvik emulation").
+- The repo now carries agent skills (`skills/`) documenting the release runbook, build/deploy troubleshooting, the extension API lanes, the mandatory cross-plugin impact assessment and an independent code-review procedure; `reports/` (review findings) is git-ignored.
+
 ## 0.4.0
 
 Carries over what upstream added in beta.7, so the same calls are available here.

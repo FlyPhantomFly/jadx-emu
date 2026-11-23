@@ -11,7 +11,7 @@ plugins {
 }
 
 group = "io.github.flyphantomfly"
-version = "0.4.0"
+version = "0.4.1"
 
 repositories {
     mavenCentral()
@@ -93,7 +93,7 @@ mavenPublishing {
 
     pom {
         name = "jadx-emu"
-        description = "Extensible jadx plugin for dalvik emulation.x"
+        description = "Extensible jadx plugin for dalvik emulation."
         url = "https://github.com/FlyPhantomFly/jadx-emu"
         inceptionYear = "2026"
         licenses {

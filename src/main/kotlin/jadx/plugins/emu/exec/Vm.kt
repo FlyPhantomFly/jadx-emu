@@ -113,6 +113,9 @@ class Vm(
                 diagnose(Diagnostic.Kind.UNCAUGHT, method.ref, "uncaught ${t.type}")
                 UNKNOWN
             } catch (t: Throwable) {
+                // never throws (see the KDoc): the result stays UNKNOWN, but a host-side failure is not the
+                // same as a legitimately unknown value, so it is reported where the sink has a diagnostics list
+                diagnose(Diagnostic.Kind.HOST_THREW, method.ref, t.toString())
                 UNKNOWN
             }
         } finally {
