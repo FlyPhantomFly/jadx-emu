@@ -60,7 +60,8 @@ class VmLimitsTest {
         assertSame(UNKNOWN, vm.invoke(TestDex.method(source, c, "spin()I")))
         val elapsed = (System.nanoTime() - start) / 1_000_000
         assertTrue(elapsed in 150..5_000, "elapsed $elapsed ms")
-        assertEquals("time limit", d.single { it.kind == Diagnostic.Kind.ABORTED }.detail)
+        val msg = d.single { it.kind == Diagnostic.Kind.ABORTED }.detail
+        assertTrue(msg.startsWith("time limit"), msg)
     }
 
     @Test

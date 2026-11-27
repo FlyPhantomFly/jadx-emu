@@ -192,4 +192,48 @@ class ReflectTest {
         assertEquals("LTarget;", obj.type)
         assertEquals("x", obj.fields["LTarget;.tag"])
     }
+
+    /** Mirrors the ptc/bf &lt;clinit&gt; pattern: Class.class.getMethod("getComponentType")
+     *  dismantled through Method.invoke on an emulated array class object. The emulated
+     *  reflect layer must answer it (element class), not the host policy. */
+    @Test
+    fun reflectedClassMemberOnEmulatedClassIsAnsweredByTheEmulatedLayer() {
+        val m = staticMethod("gct()Ljava/lang/Object;", 4, """
+            const-class v0, Ljava/lang/Class;
+            const-class v1, [Ljava/lang/Object;
+            const/4 v2, 0
+            new-array v2, v2, [Ljava/lang/Class;
+            const-string v3, "getComponentType"
+            invoke-virtual {v0, v3, v2}, Ljava/lang/Class;->getMethod(Ljava/lang/String;[Ljava/lang/Class;)Ljava/lang/reflect/Method;
+            move-result-object v0
+            const/4 v2, 0
+            invoke-virtual {v0, v1, v2}, Ljava/lang/reflect/Method;->invoke(Ljava/lang/Object;[Ljava/lang/Object;)Ljava/lang/Object;
+            move-result-object v0
+            return-object v0
+        """)
+        val src = TestDex.assemble(target, cls(c, m))
+        assertEquals(DvmClass("Ljava/lang/Object;"), TestDex.run(src, c, "gct()Ljava/lang/Object;"))
+    }
+
+    /** Narrow-gate check: a host-object target is NOT an emulated value, so the call still
+     *  falls through to the host path and its policy (which denies java.lang.Class members —
+     *  see the TypeDescriptor/hierarchy side effect). */
+    @Test
+    fun reflectedClassMemberOnHostObjectStillGoesThroughPolicy() {
+        val m = staticMethod("gctHost()Ljava/lang/Object;", 4, """
+            const-class v0, Ljava/lang/Class;
+            const-string v1, "abc"
+            const/4 v2, 0
+            new-array v2, v2, [Ljava/lang/Class;
+            const-string v3, "getComponentType"
+            invoke-virtual {v0, v3, v2}, Ljava/lang/Class;->getMethod(Ljava/lang/String;[Ljava/lang/Class;)Ljava/lang/reflect/Method;
+            move-result-object v0
+            const/4 v2, 0
+            invoke-virtual {v0, v1, v2}, Ljava/lang/reflect/Method;->invoke(Ljava/lang/Object;[Ljava/lang/Object;)Ljava/lang/Object;
+            move-result-object v0
+            return-object v0
+        """)
+        val src = TestDex.assemble(target, cls(c, m))
+        assertInstanceOf(UnknownVal::class.java, TestDex.run(src, c, "gctHost()Ljava/lang/Object;"))
+    }
 }

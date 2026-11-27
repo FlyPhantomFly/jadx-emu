@@ -105,7 +105,7 @@ class Interpreter(private val vm: Vm) {
             var steps = 0
             while (true) {
                 if (steps++ > vm.limits.maxSteps) throw VmAbort("step limit")
-                if (vm.deadlineExceeded()) throw VmAbort("time limit")
+                if (vm.deadlineExceeded()) throw VmAbort("time limit [${vm.deadlineProbe()}]")
                 if (pc !in method.insns.indices) throw VmAbort("pc out of range")
                 val insn = method.insns[pc]
                 vm.curOffset = insn.offset
@@ -988,7 +988,20 @@ class Interpreter(private val vm: Vm) {
             else -> return UnknownVal(OBJECT)
         }
         h.dexMethod?.let { return vm.call(it, argList, if (it.isStatic) null else target) }
-        h.hostMethod?.let { m -> return vm.hostExec.invokeResolved(m, target, argList, classDesc(m.returnType)) }
+        h.hostMethod?.let { m ->
+            // A reflective call dismantled from Method.invoke: when the host method is a
+            // java.lang.Class / java.lang.reflect.* member and the target is an emulated
+            // value, try the emulated reflect handling first. Only methods tryReflect
+            // handles are answered here; anything else falls through to the host path
+            // unchanged (host receivers keep the host policy).
+            if ((m.declaringClass == java.lang.Class::class.java || m.declaringClass.name.startsWith("java.lang.reflect.")) &&
+                isReflective(target)
+            ) {
+                val ref = MethodRef(classDesc(m.declaringClass), m.name, m.parameterTypes.map { classDesc(it) }, classDesc(m.returnType))
+                tryReflect(ref, target, argList)?.let { (res, _) -> return res }
+            }
+            return vm.hostExec.invokeResolved(m, target, argList, classDesc(m.returnType))
+        }
         return UnknownVal(OBJECT)
     }
 
