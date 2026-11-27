@@ -267,7 +267,7 @@ class Vm(
         val info = source.classInfo(desc) ?: return
         clinitState[desc] = ClinitState.RUNNING
         info.superType?.let { ensureClinit(it) }
-        val snap = ctx?.clinitStaticsFor(desc)
+        val snap = ctx?.clinitStaticsFor(desc, limits)
         if (snap != null) {
             staticsOf(desc).putAll(snap)
             clinitState[desc] = ClinitState.DONE

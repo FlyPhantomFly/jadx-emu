@@ -78,15 +78,15 @@ class EngineContext(
      * initializer touched other classes' static state, or if a value cannot be copied.
      */
     @Synchronized
-    fun clinitStaticsFor(desc: String): HashMap<String, Any?>? {
+    fun clinitStaticsFor(desc: String, limits: ExecLimits = this.limits): HashMap<String, Any?>? {
         if (source.classInfo(desc) == null) return null
-        if (!snapshots.containsKey(desc)) snapshots[desc] = computeSnapshot(desc)
+        if (!snapshots.containsKey(desc)) snapshots[desc] = computeSnapshot(desc, limits)
         val base = snapshots[desc] ?: return null
         val seen = IdentityHashMap<Any, Any>()
         return HashMap<String, Any?>(base.size).apply { for ((k, v) in base) put(k, deepCopy(v, seen)) }
     }
 
-    private fun computeSnapshot(desc: String): HashMap<String, Any?>? {
+    private fun computeSnapshot(desc: String, limits: ExecLimits): HashMap<String, Any?>? {
         val allowed = superChain(desc)
         var foreignWrite = false
         val hook = object : ExecHook {
@@ -96,6 +96,8 @@ class EngineContext(
                 if (fr.declClass != method.declClass) foreignWrite = true
             }
         }
+        // the snapshot VM shares the CALLING VM's limits: a clinit that aborts here would otherwise be
+        // cached as a partial (or empty) statics snapshot and poison every later read of the class
         val vm = Vm(source, host, limits, hook = hook, ctx = null, hooks = hooks, diagnostics = diagnostics)
         runCatching { vm.ensureClinit(desc) }
         if (foreignWrite || vm.initialized().any { it !in allowed }) return null
