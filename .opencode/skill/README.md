@@ -1,6 +1,6 @@
-# jadx-emu agent skills
+# jadx-emu agent skills (opencode: `.opencode/skill/`)
 
-These skills are the structured, triggerable form of the maintenance notes in this repo's `AGENTS.md`. They are intentionally narrow so an agent consults only the one it needs.
+These skills are the structured, triggerable form of the maintenance notes in this repo's `AGENTS.md`. They live at `.opencode/skill/` — the location opencode v2.4.1 discovers project skills from (verified live; repo-root `skills/` is NOT discovered). They are intentionally narrow so an agent consults only the one it needs.
 
 ## Mandatory rule: every engine change is assessed against the four plugins
 
@@ -16,4 +16,4 @@ These skills are the structured, triggerable form of the maintenance notes in th
 
 ## Placement gotcha (read before a release)
 
-This `skills/` directory is tracked content, but the release flow's `stage()` deletes everything in the working tree that is not in the source release tree (`$SRC`). Before any release, make sure `skills/` is present in `$SRC/jadx-emu/`. It is not a "keeper" like `AGENTS.md`/`CLAUDE.md` (those are git-ignored and synced separately): it must live in the release tree itself or staging will wipe it. The step-2 parity diff catches this — it will list `skills/` as differing. See `jadx-emu-release`.
+This `.opencode/skill/` directory is tracked content, but the release flow's `stage()` deletes everything in the working tree that is not in the source release tree (`$SRC`). Before any release, make sure `.opencode/skill/` is present in `$SRC/jadx-emu/`. It is not a "keeper" like `AGENTS.md`/`CLAUDE.md` (those are git-ignored and synced separately): it must live in the release tree itself or staging will wipe it. The step-2 parity diff catches this — it will list `.opencode/skill/` as differing. See `jadx-emu-release`.

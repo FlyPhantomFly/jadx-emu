@@ -16,7 +16,7 @@ Treat every step as a gate with an expected output. Run **one command at a time*
 - `AGENTS.md` and `CLAUDE.md` are git-ignored: never commit, stage or push them. They survive release cycles only through the step-2 sync into `$SRC`. Adding/removing that rule means editing `.gitignore` (that change *is* committed) — do not "helpfully" commit the docs.
 - Tags are append-only: never re-tag or re-push an existing tag (`v0.2.0`, `v0.3.0`, `v0.4.0` already exist). If a fix is needed, bump the patch version instead.
 - The staged file set must match the release tree exactly. Count the `git status --short` lines and match every name. The junk check must print nothing.
-- This repo's `skills/` directory is tracked, so it must be present in `$SRC/jadx-emu/` too or `stage()` will delete it. It is not a git-ignored keeper; include it in the release tree and in the step-2 parity check.
+- This repo's `.opencode/skill/` directory is tracked, so it must be present in `$SRC/jadx-emu/` too or `stage()` will delete it. It is not a git-ignored keeper; include it in the release tree and in the step-2 parity check.
 - **Every engine change is assessed against all four consumer plugins before commit/tag/push.** This is not limited to releases. Consult `jadx-emu-impact`, produce the written impact note, and treat step 5 as a hard gate. A green engine test suite is not evidence about the plugins.
 
 ## The runbook
@@ -29,7 +29,7 @@ Substitute `X.Y.Z` with the version being shipped. Keep master.
 cd ~/github && rm -rf jadx-emu-X.Y.Z-engine && unzip -q jadx-emu-X.Y.Z-engine.zip && SRC=~/github/jadx-emu-X.Y.Z-engine
 ```
 
-`unzip` resets `SRC` to the released bytes. Anything that lives only in the clone — local hotfixes, `.gitignore` rules, `AGENTS.md`/`CLAUDE.md`, and this `skills/` directory — is deleted by `stage()` later. Sync the keepers first (step 2).
+`unzip` resets `SRC` to the released bytes. Anything that lives only in the clone — local hotfixes, `.gitignore` rules, `AGENTS.md`/`CLAUDE.md`, and this `.opencode/skill/` directory — is deleted by `stage()` later. Sync the keepers first (step 2).
 
 ### Step 2 — Sync repo-side keepers into `SRC`, then prove parity
 
@@ -38,7 +38,7 @@ For the engine, sync into `$SRC/jadx-emu/` at the same relative paths:
 - `build.gradle.kts` (must contain the test-classpath fix: `testImplementation("io.github.skylot:jadx-java-input:$jadxVersion")`)
 - `src/main/kotlin/jadx/plugins/emu/exec/FrameworkStubs.kt`
 - `.gitignore`, `AGENTS.md`, `CLAUDE.md`
-- `skills/` (this directory — tracked content, not a keeper)
+- `.opencode/skill/` (this directory — tracked content, not a keeper)
 
 Sync `AGENTS.md`/`CLAUDE.md` even though they are ignored: `stage()` copies the whole tree, and without the sync the docs are wiped from disk. Then prove parity per repo:
 
@@ -55,7 +55,7 @@ stage() { local repo="$HOME/github/$1" tree="$SRC/$1"; [ -d "$repo/.git" ] && [ 
 stage jadx-emu
 ```
 
-Expected: the status list is **exactly** the release's file set — count the lines and match every name. For the 0.4.0 tree as originally documented this was 19 lines (13 M + 6 A); if `skills/` is in the release tree the count grows by those files, so match against the tree, not the historical number. The junk check prints nothing. `AGENTS.md`/`CLAUDE.md` must **not** appear in the list, but must still exist on disk afterwards (`ls AGENTS.md CLAUDE.md`). If `.gitignore` shows as `M`, the `SRC` tree's `.gitignore` was not synced — stop, sync, re-stage. Any mismatch → stop and report.
+Expected: the status list is **exactly** the release's file set — count the lines and match every name. For the 0.4.0 tree as originally documented this was 19 lines (13 M + 6 A); with `.opencode/skill/` in the release tree the count grows by those files, so match against the tree, not the historical number. The junk check prints nothing. `AGENTS.md`/`CLAUDE.md` must **not** appear in the list, but must still exist on disk afterwards (`ls AGENTS.md CLAUDE.md`). If `.gitignore` shows as `M`, the `SRC` tree's `.gitignore` was not synced — stop, sync, re-stage. Any mismatch → stop and report.
 
 ### Step 4 — Build, test and install the engine
 
@@ -97,7 +97,7 @@ Never re-tag or re-push an existing tag. `AGENTS.md`/`CLAUDE.md` are never in a 
 
 ### Step 7 — Close the loop
 
-Refresh the `SRC` release directory from the pushed tree so the next `stage()` starts in parity, and re-check the step-2 keeper list. Release zips will not contain `.gitignore` rules, `AGENTS.md`, `CLAUDE.md` or new `skills/` unless they were added to the tree the zip was cut from.
+Refresh the `SRC` release directory from the pushed tree so the next `stage()` starts in parity, and re-check the step-2 keeper list. Release zips will not contain `.gitignore` rules, `AGENTS.md`, `CLAUDE.md` or `.opencode/skill/` unless they were added to the tree the zip was cut from.
 
 ## Checklist
 
@@ -105,7 +105,7 @@ Copy this into your working notes and tick each item.
 
 1. [ ] Identify `X.Y.Z` and the release zip; confirm no existing tag for it.
 2. [ ] Create fresh `$SRC` from the zip (Step 1).
-3. [ ] Sync keepers + `skills/` into `$SRC/jadx-emu/` (Step 2).
+3. [ ] Sync keepers + `.opencode/skill/` into `$SRC/jadx-emu/` (Step 2).
 4. [ ] Run the parity `diff`; if it prints anything, go back to step 3.
 5. [ ] Run `stage jadx-emu`; if the status list or junk check is wrong, go back to step 3 and re-stage.
 6. [ ] Run `deploy-engine.sh`; if it fails, fix locally and go back to step 6 (re-stage only if tree content changed).
@@ -126,7 +126,7 @@ Also confirm the impact note exists at `~/handoff/jadx-emu-impact-<version>.md` 
 
 ## Common failure modes
 
-- Trusting a release zip to contain the keepers or `skills/` — it will not; sync them.
+- Trusting a release zip to contain the keepers or `.opencode/skill/` — it will not; sync them.
 - Reading `19 lines` from the old worked example as a fixed expectation — it changes when the tracked file set changes.
 - Running all extension gates at once instead of stopping at the first failure.
 - Using an `EMU_VERSION` that does not match the engine being shipped.
@@ -141,4 +141,4 @@ Also confirm the impact note exists at `~/handoff/jadx-emu-impact-<version>.md` 
 - `README.md` — install, extension usage and engine API examples.
 - `CHANGES.md` — what each version added and what was deliberately omitted.
 - `build.gradle.kts` — `version`, publishing config, test dependencies.
-- `skills/jadx-emu-impact/SKILL.md` — mandatory four-plugin impact assessment (step 5).
+- `.opencode/skill/jadx-emu-impact/SKILL.md` — mandatory four-plugin impact assessment (step 5).

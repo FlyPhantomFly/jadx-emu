@@ -1,6 +1,6 @@
 ---
 name: jadx-emu-extension-api
-description: Understand the jadx-emu engine API surface and how the four extensions bind to engine versions (0.2.0, 0.3.0, 0.4.0). Use when adding or changing an extension, bumping an extension's EMU_VERSION, calling Vm/EmuContext/Hooks/nativeBackend methods, resisting upstream API churn, or checking what the 0.4.0 API deliberately omits before a patch bump. Covers family layout, dependency direction, native backend lookup rules, extension deploy/smoke gates and the upstream-parity rule.
+description: Understand the jadx-emu engine API surface and how the four extensions bind to engine versions (0.2.0, 0.3.0, 0.4.0, 0.4.1). Use when adding or changing an extension, bumping an extension's EMU_VERSION, calling Vm/EmuContext/Hooks/nativeBackend methods, resisting upstream API churn, or checking what the 0.4.0 API deliberately omits before a patch bump. Covers family layout, dependency direction, native backend lookup rules, extension deploy/smoke gates and the upstream-parity rule.
 ---
 
 # jadx-emu engine API & extension compatibility
@@ -13,13 +13,13 @@ The engine is maintained alongside four extensions in `~/github`. Extensions dep
 
 | Repo | Kind | Engine binding in `build.gradle.kts` |
 |---|---|---|
-| `jadx-emu` | the engine (this repo) | publishes 0.2.0 / 0.3.0 / 0.4.0 |
-| `jadx-emu-dexguard-unpacker` | extension `dexguard-unpacker`; also runs `scripts/deploy-engine.sh` | `EMU_VERSION`, default `0.2.0` |
-| `jadx-emu-native-unidbg` | native backend `unidbg` | `EMU_VERSION`, default `0.3.0` (`NativeBackend`/`NativeRequest` in `api/`) |
+| `jadx-emu` | the engine (this repo) | publishes 0.2.0 / 0.3.0 / 0.4.0 / 0.4.1 (0.4.1 also on Maven Central, tag `v0.4.1`) |
+| `jadx-emu-dexguard-unpacker` | extension `dexguard-unpacker`; also runs `scripts/deploy-engine.sh` | `EMU_VERSION`, default `0.4.1` (2.3.0+; `requiredEmuVersion` 0.3.0) |
+| `jadx-emu-native-unidbg` | native backend `unidbg` | `EMU_VERSION`, default `0.3.0`; `requiredEmuVersion` 0.3.0 (`NativeBackend`/`NativeRequest` in `api/`) |
 | `jadx-emu-string-deobfuscator` | extension `strings` | **hardcoded `0.2.0`, no env override** |
 | `jadx-emu-string-sites` | extension reporting string-decryption sites | `EMU_VERSION`, default `0.2.0` (Dataflow + DiagnosticSink) |
 
-Three extensions have an `EMU_VERSION` env override; `string-deobfuscator` is hardcoded to `0.2.0` and has no override. `deploy-engine.sh` publishes the current engine to `~/.m2`; extensions then build against it. Backends are looked up by id (`emu.nativeBackend(id)`) through the SPI, not linked directly.
+Three extensions have an `EMU_VERSION` env override; `string-deobfuscator` is hardcoded to `0.2.0` and has no override. `deploy-engine.sh` publishes the current engine to `~/.m2`; extensions then build against it. Backends are looked up by id (`emu.nativeBackend(id)`) through the engine's registry, not linked directly. (The extension-side `NativeBackendProvider` SPI was removed in 2.3.0 — it had no implementation since 2.1.0; the unpacker now resolves backends through this registry.)
 
 **Mandatory rule:** every engine change must be evaluated against all four of these plugins before it is committed, tagged or pushed. `jadx-emu-impact` defines the required assessment — do not treat API knowledge alone as compliance.
 
