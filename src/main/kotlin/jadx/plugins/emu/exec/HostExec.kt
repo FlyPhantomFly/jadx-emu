@@ -117,10 +117,26 @@ class HostExec(
     private fun marshalArgs(types: List<String>, args: List<Any?>): Array<Any?> = Array(types.size) { marshal(types[it], args[it]) }
 
     private fun marshal(desc: String, v: Any?): Any? = when (desc) {
-        "I" -> (v as Number).toInt()
-        "J" -> (v as Number).toLong()
-        "S" -> (v as Number).toShort()
-        "B" -> (v as Number).toByte()
+        "I" -> when (v) {
+            is Char -> v.code
+            is Boolean -> if (v) 1 else 0
+            else -> (v as Number).toInt()
+        }
+        "J" -> when (v) {
+            is Char -> v.code.toLong()
+            is Boolean -> if (v) 1L else 0L
+            else -> (v as Number).toLong()
+        }
+        "S" -> when (v) {
+            is Char -> v.code.toShort()
+            is Boolean -> (if (v) 1 else 0).toShort()
+            else -> (v as Number).toShort()
+        }
+        "B" -> when (v) {
+            is Char -> v.code.toByte()
+            is Boolean -> (if (v) 1 else 0).toByte()
+            else -> (v as Number).toByte()
+        }
         "F" -> when (v) { is Int -> Float.fromBits(v); is Float -> v; else -> (v as Number).toFloat() }
         "D" -> when (v) { is Long -> Double.fromBits(v); is Double -> v; else -> (v as Number).toDouble() }
         "Z" -> when (v) { is Boolean -> v; is Number -> v.toInt() != 0; else -> false }
