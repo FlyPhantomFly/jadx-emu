@@ -282,7 +282,4 @@ class Vm(
      * Whether the [ExecLimits.maxMillis] deadline of the current run has passed.
      */
     fun deadlineExceeded(): Boolean = System.nanoTime() >= deadline
-
-    /** Diagnostic probe (not for production output): the current run's deadline state. */
-    internal fun deadlineProbe(): String = "deadline=$deadline now=${System.nanoTime()} maxMillis=${limits.maxMillis} active=$active depth=$depth vm=${System.identityHashCode(this)} src=${System.identityHashCode(source)} steps=${limits.maxSteps}"
 }
