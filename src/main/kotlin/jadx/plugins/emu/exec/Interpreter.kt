@@ -131,11 +131,15 @@ class Interpreter(private val vm: Vm) {
      */
     fun bindParams(frame: Frame, method: DexMethod, args: List<Any?>, receiver: Any?) {
         var reg = method.argsStartReg
-        if (!method.isStatic) { frame.set(reg, receiver); reg++ }
+        if (!method.isStatic) { frame.set(reg, receiver); frame.markRef(reg); reg++ }
         var i = 0
         for (t in method.ref.argTypes) {
             val v = retype(args.getOrNull(i), t)
-            if (t == "J" || t == "D") { frame.setWide(reg, v); reg += 2 } else { frame.set(reg, v); reg++ }
+            if (t == "J" || t == "D") { frame.setWide(reg, v); reg += 2 } else {
+                frame.set(reg, v)
+                if (t.startsWith("L") || t.startsWith("[")) frame.markRef(reg)
+                reg++
+            }
             i++
         }
     }
@@ -152,8 +156,8 @@ class Interpreter(private val vm: Vm) {
             Opcode.IF_GE -> return branch(method, insn, pc, ci2(frame.get(r[0])) >= ci2(frame.get(r[1])))
             Opcode.IF_GT -> return branch(method, insn, pc, ci2(frame.get(r[0])) > ci2(frame.get(r[1])))
             Opcode.IF_LE -> return branch(method, insn, pc, ci2(frame.get(r[0])) <= ci2(frame.get(r[1])))
-            Opcode.IF_EQZ -> return branch(method, insn, pc, isZero(frame.get(r[0])))
-            Opcode.IF_NEZ -> return branch(method, insn, pc, !isZero(frame.get(r[0])))
+            Opcode.IF_EQZ -> return branch(method, insn, pc, isZero(refOrNullForBranch(frame, r[0])))
+            Opcode.IF_NEZ -> return branch(method, insn, pc, !isZero(refOrNullForBranch(frame, r[0])))
             Opcode.IF_LTZ -> return branch(method, insn, pc, ci2(frame.get(r[0])) < 0)
             Opcode.IF_GEZ -> return branch(method, insn, pc, ci2(frame.get(r[0])) >= 0)
             Opcode.IF_GTZ -> return branch(method, insn, pc, ci2(frame.get(r[0])) > 0)
@@ -192,11 +196,17 @@ class Interpreter(private val vm: Vm) {
             Opcode.INVOKE_SUPER, Opcode.INVOKE_SUPER_RANGE -> return invoke(method, insn, frame, pc, hasReceiver = true, virtual = false, superCall = true)
             Opcode.INVOKE_CUSTOM, Opcode.INVOKE_CUSTOM_RANGE -> { invokeCustom(insn, frame); return Next(pc + 1) }
             Opcode.CHECK_CAST -> {
-                val o = frame.get(r[0]); val ct = (insn.ref as TypeRef).desc
+                val o = refOrNull(frame, r[0]); val ct = (insn.ref as TypeRef).desc
                 if (!o.unk() && o != null) {
                     val vt = valueType(o)
-                    if (vt != null && !isAssignable(vt, ct)) return routeThrow(method, insn.offset, DvmThrowable("Ljava/lang/ClassCastException;", null), frame)
+                    if (vt != null) {
+                        if (!isAssignable(vt, ct)) return routeThrow(method, insn.offset, DvmThrowable("Ljava/lang/ClassCastException;", null), frame)
+                    }
                 }
+                // after a reference-consuming read the register takes the gate's interpretation:
+                // a gated null stays null (the cast type, not the int)
+                if (o !== frame.get(r[0])) frame.set(r[0], o)
+                frame.markRef(r[0])
                 return Next(pc + 1)
             }
             Opcode.THROW -> return routeThrow(method, insn.offset, asThrowable(frame.get(r[0])), frame)
@@ -210,13 +220,16 @@ class Interpreter(private val vm: Vm) {
             Opcode.NOP -> {}
             Opcode.CONST -> frame.set(r[0], insn.literal.toInt())
             Opcode.CONST_WIDE -> frame.setWide(r[0], insn.literal)
-            Opcode.CONST_STRING -> frame.set(r[0], (insn.ref as StringRef).value)
-            Opcode.CONST_CLASS -> frame.set(r[0], DvmClass((insn.ref as TypeRef).desc))
-            Opcode.MOVE, Opcode.MOVE_OBJECT -> frame.set(r[0], frame.get(r[1]))
+            Opcode.CONST_STRING -> { frame.set(r[0], (insn.ref as StringRef).value); frame.markRef(r[0]) }
+            Opcode.CONST_CLASS -> { frame.set(r[0], DvmClass((insn.ref as TypeRef).desc)); frame.markRef(r[0]) }
+            Opcode.MOVE, Opcode.MOVE_OBJECT -> { frame.set(r[0], frame.get(r[1])); if (frame.isRef(r[1])) frame.markRef(r[0]) }
             Opcode.MOVE_WIDE -> frame.setWide(r[0], frame.get(r[1]))
             Opcode.MOVE_RESULT -> {
                 val t = frame.resultType
-                if (t == "J" || t == "D") frame.setWide(r[0], frame.result) else frame.set(r[0], retype(frame.result, t))
+                if (t == "J" || t == "D") frame.setWide(r[0], frame.result) else {
+                    frame.set(r[0], retype(frame.result, t))
+                    if (t != null && (t.startsWith("L") || t.startsWith("["))) frame.markRef(r[0])
+                }
                 frame.result = null; frame.resultType = null
             }
             Opcode.MOVE_EXCEPTION -> {
@@ -296,11 +309,13 @@ class Interpreter(private val vm: Vm) {
                 val desc = (insn.ref as TypeRef).desc
                 vm.ensureClinit(desc)
                 frame.set(r[0], if (vm.source.classInfo(desc) != null) DvmObject(desc) else UninitHost(desc))
+                frame.markRef(r[0])
             }
             Opcode.NEW_ARRAY -> {
                 val desc = (insn.ref as TypeRef).desc
                 val len = frame.get(r[1])
                 frame.set(r[0], if (len.unk()) UnknownVal(desc) else newArray(desc, ci(len)))
+                frame.markRef(r[0])
             }
             Opcode.ARRAY_LENGTH -> {
                 val a = frame.get(r[1])
@@ -311,11 +326,15 @@ class Interpreter(private val vm: Vm) {
                 val a = frame.get(r[1]); val ix = frame.get(r[2])
                 val v = if (a == null || a.unk() || ix.unk()) UnknownVal(agetType(a, insn.opcode))
                 else runCatching { java.lang.reflect.Array.get(a, ci(ix)) }.getOrElse { throw VmAbort("aget") }
-                if (insn.opcode == Opcode.AGET_WIDE) frame.setWide(r[0], v) else frame.set(r[0], v)
+                if (insn.opcode == Opcode.AGET_WIDE) frame.setWide(r[0], v) else {
+                    frame.set(r[0], v)
+                    if (insn.opcode == Opcode.AGET_OBJECT) frame.markRef(r[0])
+                }
             }
             Opcode.APUT, Opcode.APUT_BOOLEAN, Opcode.APUT_BYTE, Opcode.APUT_BYTE_BOOLEAN, Opcode.APUT_CHAR,
             Opcode.APUT_SHORT, Opcode.APUT_OBJECT, Opcode.APUT_WIDE -> {
-                val a = frame.get(r[1]); val ix = frame.get(r[2]); val v = frame.get(r[0])
+                val a = frame.get(r[1]); val ix = frame.get(r[2])
+                val v = if (insn.opcode == Opcode.APUT_OBJECT) refOrNull(frame, r[0]) else frame.get(r[0])
                 if (a != null && !a.unk()) {
                     if (ix.unk() || (v.unk() && a !is Array<*>)) frame.replace(a, UnknownVal(valueType(a)))
                     else runCatching { aput(a, ci(ix), v) }.getOrElse { throw VmAbort("aput") }
@@ -330,7 +349,13 @@ class Interpreter(private val vm: Vm) {
                 val fr = insn.ref as FieldRef; val o = frame.get(r[1])
                 fieldSet(frame, r[0], if (o is DvmObject) (if (o.fields.containsKey(key(fr))) o.fields[key(fr)] else defaultValue(fr.type)) else UnknownVal(fr.type), fr.type)
             }
-            Opcode.IPUT -> { val fr = insn.ref as FieldRef; val o = frame.get(r[1]); if (o is DvmObject) o.fields[key(fr)] = retype(frame.get(r[0]), fr.type) }
+            Opcode.IPUT -> {
+                val fr = insn.ref as FieldRef; val o = frame.get(r[1])
+                if (o is DvmObject) {
+                    val stored = if (fr.type.startsWith("L") || fr.type.startsWith("[")) refOrNull(frame, r[0]) else frame.get(r[0])
+                    o.fields[key(fr)] = retype(stored, fr.type)
+                }
+            }
             Opcode.SGET -> {
                 val fr = insn.ref as FieldRef; vm.ensureClinit(fr.declClass)
                 fieldSet(frame, r[0], when {
@@ -507,7 +532,8 @@ class Interpreter(private val vm: Vm) {
     private fun invoke(method: DexMethod, insn: DalvikInsn, frame: Frame, pc: Int, hasReceiver: Boolean, virtual: Boolean, superCall: Boolean): Step {
         val ref = insn.ref as MethodRef
         if (!hasReceiver) vm.ensureClinit(ref.declClass)
-        val (recv, args) = gatherArgs(insn, frame, ref, hasReceiver)
+        val (recvRaw, args) = gatherArgs(insn, frame, ref, hasReceiver)
+        val recv = if (hasReceiver) refOrNull(frame, insn.regs[0]) else recvRaw
         val hooked = try { vm.hooks.runHooks(vm, ref, recv, args) } catch (t: DvmThrowable) { return routeThrow(method, insn.offset, t, frame) }
         if (hooked != null && hooked.replaced) {
             val replaced = retype(hooked.result, ref.returnType)
@@ -1254,7 +1280,30 @@ class Interpreter(private val vm: Vm) {
 
     private fun fieldSet(frame: Frame, dest: Int, raw: Any?, t: String) {
         val v = retype(raw, t)
-        if (t == "J" || t == "D") frame.setWide(dest, v) else frame.set(dest, v)
+        if (t == "J" || t == "D") frame.setWide(dest, v) else {
+            frame.set(dest, v)
+            if (t.startsWith("L") || t.startsWith("[")) frame.markRef(dest)
+        }
+    }
+
+    /**
+     * The dalvik IntegerLit unification at reference-consuming ops: a boxed Integer in a
+     * slot NOT produced as a reference is the `const/4 0` null encoding — read it as null.
+     * Values produced as references (or real null) pass unchanged.
+     */
+    private fun refOrNull(frame: Frame, r: Int): Any? {
+        val v = frame.get(r)
+        return if (v is java.lang.Integer && !frame.isRef(r)) null else v
+    }
+
+    /**
+     * The branch variant: `if-eqz`/`if-nez` compare both int registers (against zero) and
+     * reference registers (against null). Only the literal-zero null encoding is unified
+     * here — a non-zero unmarked Integer is an int comparison and keeps its value.
+     */
+    private fun refOrNullForBranch(frame: Frame, r: Int): Any? {
+        val v = frame.get(r)
+        return if (v is java.lang.Integer && v == 0 && !frame.isRef(r)) null else v
     }
 
     private fun retype(v: Any?, t: String?): Any? = when {

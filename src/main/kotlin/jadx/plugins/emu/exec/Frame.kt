@@ -12,6 +12,23 @@ import jadx.plugins.emu.exec.runtime.WideHigh
  */
 class Frame(size: Int) {
     val regs: Array<Any?> = arrayOfNulls(size)
+
+    /**
+     * Per-slot reference provenance. Dalvik's `const/4 0` produces the special
+     * "IntegerLit" value that the verifier unifies with null when a reference-consuming
+     * instruction reads it. The engine's frame slots are untyped `Any?`, so a moved int 0
+     * is indistinguishable from a host-boxed Integer by value alone; this bit tracks
+     * which slots hold values PRODUCED as references (const-string/class, new-instance,
+     * new-array, object field/array reads, reference-typed params, host returns with a
+     * reference return type). Slots NOT marked hold int-ish values: when a
+     * reference-consuming op reads an unmarked slot holding a boxed Integer, that is the
+     * dalvik null encoding and it is treated as null. The bit is bookkeeping only — the
+     * conversion happens at the consuming ops, never at const.
+     */
+    val ref: java.util.BitSet = java.util.BitSet(size)
+    fun isRef(r: Int): Boolean = ref.get(r)
+    fun markRef(r: Int) { ref.set(r) }
+
     var result: Any? = null
     var resultType: String? = null
     var pendingException: Any? = null
@@ -22,9 +39,11 @@ class Frame(size: Int) {
     fun get(r: Int): Any? = regs[r]
 
     /**
-     * Write a non-wide value to register [r].
+     * Write a non-wide value to register [r]. Clears the reference-provenance bit: slots
+     * are int-ish by default; the reference-producing ops re-mark explicitly after the
+     * write (the bit is bookkeeping — the conversion happens at the consuming ops).
      */
-    fun set(r: Int, v: Any?) { regs[r] = v }
+    fun set(r: Int, v: Any?) { regs[r] = v; ref.clear(r) }
 
     /**
      * Write a wide value to the register pair starting at [r].
