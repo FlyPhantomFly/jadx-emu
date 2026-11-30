@@ -1,5 +1,18 @@
 # Changes
 
+## 0.4.3
+
+Host calls now accept a `Char` (zero-extended) or a `Boolean` (0/1) for integral parameters. Before, either raised a `ClassCastException` in the marshaller and the call was refused; on one real APK a single loop produced about 2.4 million such refusals. No API changes.
+
+## 0.4.2
+
+- Calls that `Method.invoke` breaks down into `java.lang.Class` or `java.lang.reflect` member calls on an emulated target (for example `getComponentType`) now go through the emulated reflection layer instead of being denied by the host policy. The `Array.newInstance` refusals with unknown input that followed from those denials go away with them.
+- Aborts, unknown-input refusals and `HOST_THREW` are logged at debug with their reason and call site, and the first five refusals for each callee stay visible instead of only the first.
+- Class-initializer snapshots now run under the calling VM's limits.
+- A time-limit abort now includes the VM's deadline state in its message.
+
+No API changes.
+
 ## 0.4.1
 
 Maintenance. No API changes; extensions built against 0.4.0 run unchanged.
