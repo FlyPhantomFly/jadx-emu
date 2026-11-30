@@ -21,12 +21,13 @@ sees a truncated class state and everything downstream reads unknown.
    `jadx-emu: ABORTED` — the detail carries the reason (`time limit`, `unknown branch`, …),
    the callee, and `Lcaller;->m@offset`.
 2. If the reason is `time limit` while your config sets `maxMillis=0` (unlimited), the VM
-   does not carry your limits — instrument `Interpreter.kt:108` to include
-   `vm.deadlineProbe()` (see the temporary probe in this tree) and rerun. The probe prints
-   `deadline`, `maxMillis`, `active`, `depth` — a `maxMillis=2000` on a 0-config run names
-   the builder.
+   does not carry your limits. Production output does not include the deadline state — the
+   committed abort message is the plain `time limit`. To diagnose locally, add a temporary
+   probe at `Interpreter.kt:108` (print `deadline`, `maxMillis`, `active`, `depth`) and
+   revert it before committing; a `maxMillis=2000` on a 0-config run names the builder.
 3. To name the builder, log VM creations in `Vm.<init>` with a creation stack and filter on
-   the suspicious limits (the temporary probe that found `EngineContext.computeSnapshot`).
+   the suspicious limits (a temporary, revert-before-commit probe of this kind located
+   `EngineContext.computeSnapshot`).
 
 ## Fix
 
