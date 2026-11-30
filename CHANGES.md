@@ -1,5 +1,11 @@
 # Changes
 
+## 0.4.4
+
+Fixes the dalvik null encoding. `const/4 0` moved into another register as an object is the verifier's integer-literal zero, and reference-consuming instructions treat it as null. The engine now tracks which registers hold values produced as references and applies that rule only at `check-cast`, `aput-object`, an `invoke` receiver, `iput-object`/`sput-object` and `if-eqz`/`if-nez` (the last only for the literal-zero encoding). Before, an `Integer` 0 moved as an object failed array casts with a spurious `ClassCastException`. A boxed `Integer` that really is one, from a host return or a reference-typed parameter, still fails the cast. `move-result-object` now goes through the same handling as `move-result`. No API changes.
+
+Run time: code that loops over unknown values can run much longer, because those loops now follow their real path instead of ending early on the spurious exception. On the one large APK we timed, a full sweep went from about 18-19 minutes (0.4.3) to about 90 minutes (0.4.4), and the extra time is spent in the host-boundary policy checks. Single workload, not a general figure.
+
 ## 0.4.3
 
 Host calls now accept a `Char` (zero-extended) or a `Boolean` (0/1) for integral parameters. Before, either raised a `ClassCastException` in the marshaller and the call was refused; on one real APK a single loop produced about 2.4 million such refusals. No API changes.
