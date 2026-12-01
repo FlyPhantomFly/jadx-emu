@@ -13,6 +13,8 @@ jadx plugins --install-jar "$PWD/build/libs/jadx-emu-0.4.4-plugin.jar"
 
 `shadowJar` builds the plugin jar. `publishToMavenLocal` puts the engine in `~/.m2` so extensions can build against it. Keep exactly one jadx-emu plugin jar installed.
 
+If you'd rather not build it, the released engine resolves from Maven Central: `compileOnly("io.github.flyphantomfly:jadx-emu:0.4.4")`.
+
 When jadx starts it logs `jadx-emu 0.4.4 loaded: N extension(s) found in ..., N active`. That's the line to check.
 
 ## Using extensions
@@ -34,6 +36,7 @@ An extension's own settings use the prefix `jadx-emu.<extension id>.`, for examp
 - [jadx-emu-dexguard-unpacker](https://github.com/FlyPhantomFly/jadx-emu-dexguard-unpacker) recovers the hidden dex files a DexGuard app decrypts at runtime.
 - [jadx-emu-string-deobfuscator](https://github.com/FlyPhantomFly/jadx-emu-string-deobfuscator) decrypts strings and writes them back into the decompiled code.
 - [jadx-emu-string-sites](https://github.com/FlyPhantomFly/jadx-emu-string-sites) reports which strings an app decrypts and which ones it couldn't recover.
+- [jadx-emu-native-unidbg](https://github.com/FlyPhantomFly/jadx-emu-native-unidbg) is a native backend rather than a worker: it registers itself as `unidbg` and runs an app's JNI methods in [unidbg](https://github.com/zhkl0228/unidbg) when another extension needs answers out of native code, such as a string table that only decrypts inside a .so. On its own it does nothing.
 
 ## Running recovered code
 
