@@ -41,7 +41,7 @@ Work in order of fragility: `string-deobfuscator` → `dexguard-unpacker` → `n
 
 2. **Static impact check per plugin.** For each of the four, search its `src/` for imports and uses of the changed symbols, then check its `build.gradle.kts` engine binding (the table above). Record which plugins touch which changed symbols. A plugin that does not import a changed symbol can still be affected by a behavior change — check semantics separately.
 
-3. **Build and smoke per plugin.** Publish the changed engine first (`deploy-engine.sh`), then run the gates below with `EMU_VERSION` set to the engine version being shipped. For `string-deobfuscator` there is no script: `./gradlew clean test jar` from its repo. A plugin that fails to compile or smoke is a blocker, regardless of the static verdict.
+3. **Build and smoke per plugin.** Publish the changed engine first (`deploy-engine.sh`), then run the gates below with `EMU_VERSION` set to the engine version being shipped. For `string-deobfuscator` there is no script: `./gradlew clean test jar` from its repo. A plugin that fails to compile or smoke is a blocker, regardless of the static verdict. For any change that can alter emulation results (interpreter ops, Frame/stack handling, host or native dispatch, limits), also run the real-target gate (`jadx-emu-real-target-gate`): a FaceTec run under that skill's protocol, comparing in-run recovery and counters against the previous release. A gate that loses recovery is a blocker even when every unit test passes.
 
 4. **Record a verdict per plugin.** Each verdict must carry evidence (symbol/file + command + outcome):
    - `AFFECTED — NEEDS CHANGE`: a symbol or behavior it uses changed; a fix landed in that repo.
@@ -70,6 +70,7 @@ Gate: `SMOKE: PASS` / `BUILD SUCCESSFUL` everywhere, and the jadx log says `jadx
 - Any plugin fails to build, test or smoke against the changed engine.
 - A plugin needs a change that has not landed in its own repo.
 - The `EMU_VERSION` used for a gate does not match the engine version being shipped.
+- A change that can alter emulation results has not passed the real-target gate (in-run recovery equal to the previous release, per `jadx-emu-real-target-gate`).
 - An upstream API shape (explicitApi, `@Jvm*`/`Runnable`/`Consumer`/`Predicate` reshaping, `internal` tightening, removal of `emu.world` / `emu.engine`) was introduced on a patch bump.
 
 The release runbook's step 5 is this same gate; `jadx-emu-release` points here. Do not consider step 5 optional or reducible to "run the scripts."

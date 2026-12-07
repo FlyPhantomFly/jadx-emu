@@ -13,6 +13,9 @@ These skills are the structured, triggerable form of the maintenance notes in th
 | [`jadx-emu-release`](jadx-emu-release/SKILL.md) | The stage → test → verify → tag → push runbook. Any release, version bump, `stage()`, `git push` or `git tag`. |
 | [`jadx-emu-build`](jadx-emu-build/SKILL.md) | Build, test, deploy, install and troubleshooting (`./gradlew`, `deploy-engine.sh`, the FrameworkStubs gotcha, the single-jar rule). |
 | [`jadx-emu-extension-api`](jadx-emu-extension-api/SKILL.md) | Engine API surface and the four extensions' version lanes, `EMU_VERSION`, native backends and deliberate omissions. |
+| [`jadx-emu-snapshot-limits`](jadx-emu-snapshot-limits/SKILL.md) | Clinit-snapshot VM limit poisoning: silent time-limit aborts on huge DexGuard clinits and downstream unknown values. |
+| [`jadx-emu-logsink-observability`](jadx-emu-logsink-observability/SKILL.md) | LogSink upgrade work: surfacing abort reasons, emulated call sites and repeated refusals. |
+| [`jadx-emu-real-target-gate`](jadx-emu-real-target-gate/SKILL.md) | Real-APK recovery and timing gate for any engine, unpacker or native-unidbg change that can alter emulation results, and before any sweep timing goes into CHANGES.md or a README. |
 
 ## Placement gotcha (read before a release)
 
