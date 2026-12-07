@@ -1,5 +1,13 @@
 # Changes
 
+## 0.4.5
+
+The host-boundary policy now remembers its answers. Whether a class is listed, as itself or through a supertype, is worked out once per class, and the verdict for each member and receiver class, and for each static field, is kept for the life of the boundary. Before, every host call matched the declaring class, the receiver class and all of their supertypes against each glob in the policy and built signature strings for each of them. That is the cost 0.4.4 exposed on code that loops over unknown values.
+
+The answers are unchanged. A test compares the new code with a frozen copy of the 0.4.4 policy over about 120,000 member and receiver pairs from the JDK, under the default policy and a range of user deny and allow lists, cold, warm, after the cache has started over and from several threads. In a microbenchmark with the default policy, a check that took 1 to 14 microseconds takes well under a microsecond once the member has been seen. The cache holds about 131,000 verdicts per boundary and starts over when full.
+
+No API changes.
+
 ## 0.4.4
 
 Fixes the dalvik null encoding. `const/4 0` moved into another register as an object is the verifier's integer-literal zero, and reference-consuming instructions treat it as null. The engine now tracks which registers hold values produced as references and applies that rule only at `check-cast`, `aput-object`, an `invoke` receiver, `iput-object`/`sput-object` and `if-eqz`/`if-nez` (the last only for the literal-zero encoding). Before, an `Integer` 0 moved as an object failed array casts with a spurious `ClassCastException`. A boxed `Integer` that really is one, from a host return or a reference-typed parameter, still fails the cast. `move-result-object` now goes through the same handling as `move-result`. No API changes.

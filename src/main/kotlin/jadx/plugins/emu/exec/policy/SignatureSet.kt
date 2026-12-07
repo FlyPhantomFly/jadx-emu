@@ -19,11 +19,22 @@ class SignatureSet private constructor(
     private val members: Set<String>,
     private val anyOverload: Set<String>,
 ) {
+    private val noClassEntries = classes.isEmpty() && classGlobs.isEmpty()
+    private val noMemberEntries = members.isEmpty() && anyOverload.isEmpty()
+
+    /**
+     * Answers of [matchesClass], computed once per class and kept on the class itself. A class never changes
+     * its supertypes and a set never changes after it is built, so an answer is final. The values hold no
+     * reference to the class, and they go away with this set.
+     */
+    private val classVerdicts = object : ClassValue<Boolean>() {
+        override fun computeValue(type: Class<*>): Boolean = hierarchy(type).any { matchesClassName(it.name) }
+    }
 
     /**
      * Whether [cls] or any of its supertypes is listed as a whole class.
      */
-    fun matchesClass(cls: Class<*>): Boolean = hierarchy(cls).any { matchesClassName(it.name) }
+    fun matchesClass(cls: Class<*>): Boolean = !noClassEntries && classVerdicts.get(cls)
 
     /**
      * Whether [m] is listed, directly or through a class-level entry on its declaring class or any supertype
@@ -32,6 +43,7 @@ class SignatureSet private constructor(
     fun matches(m: Executable, receiverClass: Class<*>? = null): Boolean {
         if (matchesClass(m.declaringClass)) return true
         if (receiverClass != null && matchesClass(receiverClass)) return true
+        if (noMemberEntries) return false
         val name = if (m is Constructor<*>) "<init>" else (m as Method).name
         val params = m.parameterTypes.joinToString(",") { it.typeName }
         val types = if (receiverClass == null) hierarchy(m.declaringClass) else hierarchy(m.declaringClass) + hierarchy(receiverClass)
@@ -46,7 +58,7 @@ class SignatureSet private constructor(
      * Whether field [f] is listed, directly or through a class-level entry.
      */
     fun matches(f: Field): Boolean =
-        matchesClass(f.declaringClass) || hierarchy(f.declaringClass).any { "${it.name}#${f.name}" in members }
+        matchesClass(f.declaringClass) || (members.isNotEmpty() && hierarchy(f.declaringClass).any { "${it.name}#${f.name}" in members })
 
     fun isEmpty(): Boolean = classes.isEmpty() && classGlobs.isEmpty() && members.isEmpty() && anyOverload.isEmpty()
 

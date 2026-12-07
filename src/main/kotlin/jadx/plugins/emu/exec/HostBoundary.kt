@@ -1,6 +1,7 @@
 package jadx.plugins.emu.exec
 
 import jadx.plugins.emu.exec.policy.SignatureSet
+import jadx.plugins.emu.exec.policy.VerdictCache
 import java.lang.reflect.Executable
 import java.lang.reflect.Field
 
@@ -17,6 +18,10 @@ import java.lang.reflect.Field
  * any denied member with [Hooks.stub] or [Hooks.hook].
  *
  * Signatures use the forbidden-apis syntax; see [SignatureSet].
+ *
+ * The policy is fixed once the boundary is built, so answers are remembered: whether a class is listed is
+ * kept per class inside each [SignatureSet], and the verdict for each member (with its receiver class) and
+ * each static field is kept here. A boundary is safe to share between threads and VMs.
  */
 class HostBoundary(
     private val deny: SignatureSet = SignatureSet.EMPTY,
@@ -36,6 +41,9 @@ class HostBoundary(
         ),
     )
 
+    private val memberVerdicts = VerdictCache<MemberKey>(MAX_VERDICTS)
+    private val fieldVerdicts = VerdictCache<Field>(MAX_VERDICTS)
+
     /**
      * Whether any member of [cls] may run.
      */
@@ -52,14 +60,34 @@ class HostBoundary(
     fun denial(m: Executable, receiverClass: Class<*>? = null): String? = when {
         !enabled -> DISABLED
         !inNamespace(m.declaringClass) -> OUTSIDE_NAMESPACE
-        denied.matches(m, receiverClass) && !allow.matches(m, receiverClass) -> DENIED
+        isDenied(m, receiverClass) -> DENIED
         else -> null
     }
 
     /**
      * Whether static field [f] may be read.
      */
-    fun canRead(f: Field): Boolean = enabled && inNamespace(f.declaringClass) && (!denied.matches(f) || allow.matches(f))
+    fun canRead(f: Field): Boolean = enabled && inNamespace(f.declaringClass) && !isDenied(f)
+
+    private fun isDenied(m: Executable, receiverClass: Class<*>?): Boolean {
+        val key = MemberKey(m, receiverClass)
+        memberVerdicts[key]?.let { return it }
+        val verdict = denied.matches(m, receiverClass) && !allow.matches(m, receiverClass)
+        memberVerdicts.put(key, verdict)
+        return verdict
+    }
+
+    private fun isDenied(f: Field): Boolean {
+        fieldVerdicts[f]?.let { return it }
+        val verdict = denied.matches(f) && !allow.matches(f)
+        fieldVerdicts.put(f, verdict)
+        return verdict
+    }
+
+    /**
+     * Number of remembered verdicts, for tests.
+     */
+    internal fun cachedVerdicts(): Int = memberVerdicts.size + fieldVerdicts.size
 
     /**
      * Entries re-enabled through [allow], for reporting at startup.
@@ -74,7 +102,20 @@ class HostBoundary(
         return n.startsWith("java.") || n.startsWith("javax.crypto.")
     }
 
+    /**
+     * A member together with the class of the object it is called on (null for a static or unknown receiver).
+     * Equal [Executable]s have the same declaring class, name and parameter types, which is everything the
+     * policy looks at, and a null receiver is a different key from any class, because a receiver adds its
+     * own supertypes to the match.
+     */
+    private class MemberKey(val member: Executable, val receiver: Class<*>?) {
+        override fun hashCode(): Int = 31 * member.hashCode() + System.identityHashCode(receiver)
+        override fun equals(other: Any?): Boolean = other is MemberKey && other.receiver === receiver && other.member == member
+    }
+
     companion object {
+        private const val MAX_VERDICTS = 131_072
+
         const val DISABLED = "host execution disabled"
         const val OUTSIDE_NAMESPACE = "outside host namespace"
         const val DENIED = "denied by host policy"
