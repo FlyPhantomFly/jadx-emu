@@ -72,6 +72,10 @@ class HostExec(
     fun invokeResolved(m: Method, receiver: Any?, args: List<Any?>, returnType: String): Any? {
         val types = m.parameterTypes.map { classDesc(it) }
         val ref = MethodRef(classDesc(m.declaringClass), m.name, types, returnType)
+        // the stubs serve the reflective dismantle too (the same ref a direct call carries) -
+        // a stubbed host method answers identically whichever way the app reached it
+        val sv = vm.hooks.runStubs(vm, ref, receiver, args)
+        if (sv !== NotHandled) return sv
         if (!Modifier.isStatic(m.modifiers) && !usable(receiver)) return unknown(Kind.HOST_UNKNOWN_INPUT, ref, returnType, UNKNOWN_RECEIVER)
         if (!argsUsable(args)) return unknown(Kind.HOST_UNKNOWN_INPUT, ref, returnType, UNKNOWN_ARGS)
         policy.denial(m, receiver?.javaClass)?.let { return denied(ref, returnType, it) }

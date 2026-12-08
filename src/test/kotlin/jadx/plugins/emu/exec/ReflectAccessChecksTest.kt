@@ -515,4 +515,38 @@ class ReflectAccessChecksTest {
     fun getMethodWithMismatchedParamsThrowsNoSuchMethod() {
         assertEquals("caught", run(sourceE13b, "LAppG;", "go()Ljava/lang/String;"))
     }
+
+    /** The stub layer serves the reflective dismantle too: a stubbed host method answers the
+     *  same value whichever way the app reached it. On the pre-fix engine a reflective call to
+     *  a stubbed host member bypassed runStubs (it only guarded the direct host dispatch) and
+     *  went to the host policy instead. */
+    private val sourceE13c = assemble(dec, cls("LAppH;", staticMethod("go()I", 6, """
+        const-class v1, Ljava/lang/String;
+        const-string v2, "length"
+        const/4 v3, 0
+        new-array v3, v3, [Ljava/lang/Class;
+        invoke-virtual {v1, v2, v3}, Ljava/lang/Class;->getMethod(Ljava/lang/String;[Ljava/lang/Class;)Ljava/lang/reflect/Method;
+        move-result-object v1
+        const-string v4, "abcd"
+        const/4 v5, 0
+        new-array v5, v5, [Ljava/lang/Object;
+        invoke-virtual {v1, v4, v5}, Ljava/lang/reflect/Method;->invoke(Ljava/lang/Object;[Ljava/lang/Object;)Ljava/lang/Object;
+        move-result-object v4
+        check-cast v4, Ljava/lang/Integer;
+        invoke-virtual {v4}, Ljava/lang/Integer;->intValue()I
+        move-result v0
+        return v0
+    """)))
+
+    @Test
+    fun stubbedHostMethodAnswersReflectively() {
+        val hooks = Hooks().apply { stub("Ljava/lang/String;->length()I") { replace(42) } }
+        val diags = mutableListOf<String>()
+        val sink = DiagnosticSink { d -> diags.add(d.kind.name + " " + d.detail) }
+        val ec = TestDex.context(sourceE13c, hooks = hooks)
+        val vm = ec.newVm(ec.limits, androidEnvUnknown = false, diagnostics = listOf(sink))
+        val r = vm.invoke(TestDex.method(sourceE13c, "LAppH;", "go()I"))
+        System.err.println("PROBE-DIAGS " + diags)
+        assertEquals(42, r)
+    }
 }
