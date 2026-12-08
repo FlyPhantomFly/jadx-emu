@@ -266,17 +266,37 @@ class Vm(
         if (clinitState[desc] != null) return
         val info = source.classInfo(desc) ?: return
         clinitState[desc] = ClinitState.RUNNING
-        info.superType?.let { ensureClinit(it) }
-        val snap = ctx?.clinitStaticsFor(desc, limits)
-        if (snap != null) {
-            staticsOf(desc).putAll(snap)
+        try {
+            info.superType?.let { ensureClinit(it) }
+            val snap = ctx?.clinitStaticsFor(desc, limits)
+            if (snap != null) {
+                staticsOf(desc).putAll(snap)
+                clinitState[desc] = ClinitState.DONE
+                return
+            }
+            if (info.staticInits.isNotEmpty()) staticsOf(desc).putAll(info.staticInits)
+            val clinit = source.method(desc, "<clinit>()V")
+            if (clinit != null) {
+                // call() reports a limit abort as an Unknown result (it does not throw); an
+                // unfinished initializer is not DONE, so a later call retries instead of
+                // reading a half-initialized class as finished (E2).
+                val r = call(clinit, emptyList(), null)
+                if (r is UnknownVal) {
+                    clinitState.remove(desc)
+                    return
+                }
+            }
             clinitState[desc] = ClinitState.DONE
-            return
+        } catch (t: Throwable) {
+            // E2: an aborted/failed initializer is not DONE - a later call must retry, not read a
+            // half-initialized class as finished.
+            clinitState.remove(desc)
+            throw t
         }
-        if (info.staticInits.isNotEmpty()) staticsOf(desc).putAll(info.staticInits)
-        source.method(desc, "<clinit>()V")?.let { call(it, emptyList(), null) }
-        clinitState[desc] = ClinitState.DONE
     }
+
+    /** Whether [desc]'s initializer finished in this VM (E2: aborted runs remove the state). */
+    internal fun clinitFinished(desc: String): Boolean = clinitState[desc] == ClinitState.DONE
 
     /**
      * Whether the [ExecLimits.maxMillis] deadline of the current run has passed.

@@ -80,11 +80,23 @@ class EngineContext(
     @Synchronized
     fun clinitStaticsFor(desc: String, limits: ExecLimits = this.limits): HashMap<String, Any?>? {
         if (source.classInfo(desc) == null) return null
-        if (!snapshots.containsKey(desc)) snapshots[desc] = computeSnapshot(desc, limits)
+        if (!snapshots.containsKey(desc)) {
+            // E2: only a FINISHED initializer is cacheable. A limit-aborted (or throwing) clinit
+            // leaves partial statics; caching them would serve the partial state to every later
+            // VM. Leave the cache empty so a later VM (with its own limits) retries.
+            snapshots[desc] = try {
+                computeSnapshot(desc, limits)
+            } catch (aborted: SnapshotAborted) {
+                return null
+            }
+        }
         val base = snapshots[desc] ?: return null
         val seen = IdentityHashMap<Any, Any>()
         return HashMap<String, Any?>(base.size).apply { for ((k, v) in base) put(k, deepCopy(v, seen)) }
     }
+
+    /** Signals that the initializer did not finish, so its statics must not be cached. */
+    private class SnapshotAborted : RuntimeException()
 
     private fun computeSnapshot(desc: String, limits: ExecLimits): HashMap<String, Any?>? {
         val allowed = superChain(desc)
@@ -99,7 +111,21 @@ class EngineContext(
         // the snapshot VM shares the CALLING VM's limits: a clinit that aborts here would otherwise be
         // cached as a partial (or empty) statics snapshot and poison every later read of the class
         val vm = Vm(source, host, limits, hook = hook, ctx = null, hooks = hooks, diagnostics = diagnostics)
-        runCatching { vm.ensureClinit(desc) }
+        fun fail(reason: String): Nothing {
+            // surface the failure (the bare cache hid it) and refuse to cache the partial state
+            source.method(desc, "<clinit>()V")?.let { clinit ->
+                val d = Diagnostic(Diagnostic.Kind.ABORTED, clinit.ref, null, 0,
+                    "class initializer did not finish ($reason); statics snapshot not cached")
+                diagnostics.forEach { sink -> sink.report(d) }
+            }
+            throw SnapshotAborted()
+        }
+        try {
+            vm.ensureClinit(desc)
+        } catch (t: Throwable) {
+            fail(t.message ?: t.javaClass.simpleName)
+        }
+        if (!vm.clinitFinished(desc)) fail("limit abort")
         if (foreignWrite || vm.initialized().any { it !in allowed }) return null
         val base = vm.statics[desc] ?: return HashMap()
         return try {

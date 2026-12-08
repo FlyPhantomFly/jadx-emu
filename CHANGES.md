@@ -1,5 +1,9 @@
 # Changes
 
+## 0.4.7
+
+An aborted class initializer is no longer cached as finished. A limit abort or a throwing initializer leaves the statics snapshot cache empty, so a later VM retries with its own limits, and the abort is reported. A half-initialized class is never read as finished. No API changes.
+
 ## 0.4.6
 
 This release is the recovery chain. It ships as one version because its parts were validated together: split, the earlier versions are recovery-negative on the sample the chain was built for (`0.4.4` recovers none of FaceTec's four hidden dexes; the full chain recovers all four in-run). No API changes.
