@@ -8,14 +8,14 @@ You need jadx 1.5.6 and JDK 21.
 
 ```
 ./gradlew shadowJar publishToMavenLocal
-jadx plugins --install-jar "$PWD/build/libs/jadx-emu-0.4.5-plugin.jar"
+jadx plugins --install-jar "$PWD/build/libs/jadx-emu-0.4.6-plugin.jar"
 ```
 
 `shadowJar` builds the plugin jar. `publishToMavenLocal` puts the engine in `~/.m2` so extensions can build against it. Keep exactly one jadx-emu plugin jar installed.
 
-If you'd rather not build it, the released engine resolves from Maven Central: `compileOnly("io.github.flyphantomfly:jadx-emu:0.4.5")`.
+If you'd rather not build it, the released engine resolves from Maven Central: `compileOnly("io.github.flyphantomfly:jadx-emu:0.4.6")`.
 
-When jadx starts it logs `jadx-emu 0.4.5 loaded: N extension(s) found in ..., N active`. That's the line to check.
+When jadx starts it logs `jadx-emu 0.4.6 loaded: N extension(s) found in ..., N active`. That's the line to check.
 
 ## Using extensions
 
@@ -58,7 +58,7 @@ An extension is a jar in the extensions directory with a class that implements `
 
 ```kotlin
 dependencies {
-    compileOnly("io.github.flyphantomfly:jadx-emu:0.4.5")
+    compileOnly("io.github.flyphantomfly:jadx-emu:0.4.6")
     compileOnly("io.github.skylot:jadx-core:1.5.6")
 }
 ```

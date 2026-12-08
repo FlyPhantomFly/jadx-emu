@@ -1,5 +1,9 @@
 # Changes
 
+## 0.4.6
+
+A reflective Method.invoke on a dex method now applies ART's access checks: a null receiver for an instance method throws NullPointerException, a wrong argument count throws IllegalArgumentException ("Wrong number of arguments; expected N, got M"), a null or unconvertible box for a primitive parameter throws IllegalArgumentException, and a non-null argument not assignable to its reference parameter throws IllegalArgumentException. The errors are DvmThrowable, so an emulated try/catch sees them exactly as ART's do. At this boundary an Integer 0 receiver or argument array reads as the dalvik null encoding, and an Unknown receiver or argument never throws and keeps the call Unknown. Before, a reflective invoke ran the target with whatever argument count arrived, which let the FaceTec loader take a branch the app never takes and abort its initializer. No API changes. The unpacker's METHOD_INVOKE and Constructor.newInstance hooks get the same checks in 2.3.1.
+
 ## 0.4.5
 
 The host-boundary policy now remembers its answers. Whether a class is listed, as itself or through a supertype, is worked out once per class, and the verdict for each member and receiver class, and for each static field, is kept for the life of the boundary. Before, every host call matched the declaring class, the receiver class and all of their supertypes against each glob in the policy and built signature strings for each of them. That is the cost 0.4.4 exposed on code that loops over unknown values.
