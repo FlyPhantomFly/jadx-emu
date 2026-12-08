@@ -584,6 +584,33 @@ class ReflectAccessChecksTest {
         assertEquals("hooked", run2(vm, sourceE13d, "LAppJ;", "go()Ljava/lang/String;"))
     }
 
+    /** ART's getMethod/getDeclaredMethod never return constructors: a lookup naming <init>
+     *  throws NoSuchMethodException (the app's catch takes it). On the pre-fix engine the
+     *  lookup handed the reflective path a ctor handle whose invoke then failed the
+     *  null-receiver check and killed the clinit. */
+    private val sourceE13e = assemble(dec, cls("LAppK;", staticMethod("go()Ljava/lang/String;", 6, """
+        const-class v1, LDec;
+        const-string v2, "<init>"
+        const/4 v3, 0
+        new-array v3, v3, [Ljava/lang/Class;
+        :try_start
+        invoke-virtual {v1, v2, v3}, Ljava/lang/Class;->getMethod(Ljava/lang/String;[Ljava/lang/Class;)Ljava/lang/reflect/Method;
+        move-result-object v1
+        const-string v4, "no-throw"
+        return-object v4
+        :try_end
+        .catch Ljava/lang/Throwable; {:try_start .. :try_end} :h
+        :h
+        move-exception v4
+        const-string v4, "caught"
+        return-object v4
+    """)))
+
+    @Test
+    fun getMethodDoesNotReturnConstructors() {
+        assertEquals("caught", run(sourceE13e, "LAppK;", "go()Ljava/lang/String;"))
+    }
+
     private fun run2(vm: Vm, src: jadx.plugins.emu.exec.input.DexInputSource, c: String, id: String): Any? =
         vm.invoke(TestDex.method(src, c, id))
 }

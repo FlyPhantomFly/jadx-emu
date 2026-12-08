@@ -995,11 +995,11 @@ class Interpreter(private val vm: Vm) {
         while (cur != null) {
             val info = vm.source.classInfo(cur) ?: break
             val cands = vm.source.methodsByName(cur, name)
-            // E13 follow-up: the exact parameter types only. The old same-arity fallback ran the
-            // WRONG overload (the R.1 mechanism: the invoke then "succeeded" where ART throws),
-            // and the lenient symbol handle made the invoke fall through to Unknown. ART reports
-            // NoSuchMethodException at getMethod, and the app's catch takes it.
-            val m = cands.firstOrNull { it.ref.argTypes == params }
+            // E13 follow-up: ART's getMethod/getDeclaredMethod never return constructors. A
+            // params match on <init> handed the reflective path a ctor handle whose invoke then
+            // failed the null-receiver check (the device throws NoSuchMethodException at the
+            // lookup and the app's catch takes it).
+            val m = cands.firstOrNull { it.ref.argTypes == params && !it.ref.name.startsWith("<") }
             if (m != null) return DvmMethodHandle(m, null)
             if (declaredOnly) break
             cur = info.superType
