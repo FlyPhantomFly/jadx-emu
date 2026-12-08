@@ -549,4 +549,41 @@ class ReflectAccessChecksTest {
         System.err.println("PROBE-DIAGS " + diags)
         assertEquals(42, r)
     }
+
+    /** The reflective dismantle fires the target's own hook chain: a before-hook registered on
+     *  the invoked member answers a Method.invoke of it, the way it answers the direct
+     *  instruction. On the pre-fix engine the reflective call bypassed the hook and ran the
+     *  method (or fell through to the engine's decline). */
+    private val sourceE13d = assemble(dec, cls("LAppJ;", staticMethod("go()Ljava/lang/String;", 6, """
+        const-class v1, LDec;
+        const-string v2, "d1"
+        const/4 v3, 1
+        new-array v3, v3, [Ljava/lang/Class;
+        sget-object v4, Ljava/lang/Integer;->TYPE:Ljava/lang/Class;
+        const/4 v5, 0
+        aput-object v4, v3, v5
+        invoke-virtual {v1, v2, v3}, Ljava/lang/Class;->getMethod(Ljava/lang/String;[Ljava/lang/Class;)Ljava/lang/reflect/Method;
+        move-result-object v1
+        const/4 v3, 1
+        new-array v3, v3, [Ljava/lang/Object;
+        const/16 v4, 0x2a
+        invoke-static {v4}, Ljava/lang/Integer;->valueOf(I)Ljava/lang/Integer;
+        move-result-object v4
+        const/4 v5, 0
+        aput-object v4, v3, v5
+        invoke-virtual {v1, v4, v3}, Ljava/lang/reflect/Method;->invoke(Ljava/lang/Object;[Ljava/lang/Object;)Ljava/lang/Object;
+        move-result-object v4
+        check-cast v4, Ljava/lang/String;
+        return-object v4
+    """)))
+
+    @Test
+    fun reflectiveInvokeFiresTheTargetHooks() {
+        val hooks = Hooks().apply { hook("LDec;->d1(I)Ljava/lang/String;") { replace("hooked") } }
+        val vm = TestDex.vm(sourceE13d, hooks = hooks)
+        assertEquals("hooked", run2(vm, sourceE13d, "LAppJ;", "go()Ljava/lang/String;"))
+    }
+
+    private fun run2(vm: Vm, src: jadx.plugins.emu.exec.input.DexInputSource, c: String, id: String): Any? =
+        vm.invoke(TestDex.method(src, c, id))
 }

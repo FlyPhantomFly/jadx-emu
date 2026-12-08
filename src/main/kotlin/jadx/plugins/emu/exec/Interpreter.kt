@@ -1129,6 +1129,18 @@ class Interpreter(private val vm: Vm) {
             // Integer 0) is not the null encoding; the pre-E13 behaviour returns Unknown (E14)
             else -> return UnknownVal(OBJECT)
         }
+        // The reflective dismantle runs the target's own hook chain: the exact-signature and
+        // name hooks the direct instructions get. Without this a Method.invoke of any hooked
+        // member bypassed the extension's handler and fell to the engine's handling (the
+        // virtual-FS write slots, the DexFile loader surface, the virtual clock all lost
+        // their reflective calls this way).
+        val targetRef = h.dexMethod?.ref ?: h.hostMethod?.let {
+            MethodRef(classDesc(it.declaringClass), it.name, it.parameterTypes.map { c -> classDesc(c) }, classDesc(it.returnType))
+        } ?: h.symbol
+        if (targetRef != null) {
+            val hooked = vm.hooks.runHooks(vm, targetRef, target, argList.toMutableList())
+            if (hooked != null && hooked.replaced) return retype(hooked.result, targetRef.returnType)
+        }
         h.dexMethod?.let { m ->
             // E13: ART's reflective access checks for dex methods (host methods already get them
             // from java reflection). The unmarked Integer 0 null encoding was already read as
