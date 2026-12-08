@@ -349,28 +349,32 @@ class Interpreter(private val vm: Vm) {
 
             Opcode.IGET -> {
                 val fr = insn.ref as FieldRef; val o = frame.get(r[1])
-                fieldSet(frame, r[0], if (o is DvmObject) (if (o.fields.containsKey(key(fr))) o.fields[key(fr)] else defaultValue(fr.type)) else UnknownVal(fr.type), fr.type)
+                val k = fieldKey(fr, statics = false)   // E11: the declaring class's key
+                fieldSet(frame, r[0], if (o is DvmObject) (if (o.fields.containsKey(k)) o.fields[k] else defaultValue(fr.type)) else UnknownVal(fr.type), fr.type)
             }
             Opcode.IPUT -> {
                 val fr = insn.ref as FieldRef; val o = frame.get(r[1])
                 if (o is DvmObject) {
                     val stored = if (fr.type.startsWith("L") || fr.type.startsWith("[")) refOrNull(frame, r[0]) else frame.get(r[0])
-                    o.fields[key(fr)] = retype(stored, fr.type)
+                    o.fields[fieldKey(fr, statics = false)] = retype(stored, fr.type)   // E11
                 }
             }
             Opcode.SGET -> {
                 val fr = insn.ref as FieldRef; vm.ensureClinit(fr.declClass)
+                val decl = declarerOf(fr, statics = true)   // E11
                 fieldSet(frame, r[0], when {
-                    vm.source.classInfo(fr.declClass) != null -> {
-                        val statics = vm.staticsOf(fr.declClass)
-                        if (statics.containsKey(key(fr))) statics[key(fr)] else defaultValue(fr.type)
+                    vm.source.classInfo(decl) != null -> {
+                        val statics = vm.staticsOf(decl)
+                        val k = "$decl.${fr.name}"
+                        if (statics.containsKey(k)) statics[k] else defaultValue(fr.type)
                     }
                     else -> vm.hostStaticField(fr.declClass, fr.name).let { if (it !== NotHandled) it else UnknownVal(fr.type) }
                 }, fr.type)
             }
             Opcode.SPUT -> {
                 val fr = insn.ref as FieldRef; vm.ensureClinit(fr.declClass)
-                if (vm.source.classInfo(fr.declClass) != null) vm.staticsOf(fr.declClass)[key(fr)] = retype(frame.get(r[0]), fr.type)
+                val decl = declarerOf(fr, statics = true)   // E11
+                if (vm.source.classInfo(decl) != null) vm.staticsOf(decl)["$decl.${fr.name}"] = retype(frame.get(r[0]), fr.type)
             }
 
             Opcode.FILLED_NEW_ARRAY, Opcode.FILLED_NEW_ARRAY_RANGE -> {
@@ -1313,6 +1317,26 @@ class Interpreter(private val vm: Vm) {
 
     private fun Any?.unk(): Boolean = this is UnknownVal
     private fun key(fr: FieldRef) = fr.key
+
+    /**
+     * E11: the class that actually declares the field. A field reference may name a subclass
+     * for a field declared on a superclass (the obfuscated/repackaged dex pattern); when
+     * neither the named class nor an ancestor declares a matching field in the source, the
+     * named class is kept (the pre-E11 behaviour, host-field lookups included).
+     */
+    private fun declarerOf(fr: FieldRef, statics: Boolean): String {
+        var cur: String? = fr.declClass
+        var hops = 0
+        while (cur != null && hops++ < 16) {
+            val info = vm.source.classInfo(cur)
+            if (info != null && info.fields.any { it.ref.name == fr.name && it.ref.type == fr.type && it.isStatic == statics }) return cur
+            cur = info?.superType
+        }
+        return fr.declClass
+    }
+
+    /** E11: the field key under the declaring class (see [declarerOf]). */
+    private fun fieldKey(fr: FieldRef, statics: Boolean): String = "${declarerOf(fr, statics)}.${fr.name}"
 
     private fun agetType(a: Any?, op: Opcode): String {
         if (a != null && !a.unk()) valueType(a)?.takeIf { it.startsWith("[") }?.let { return it.substring(1) }
