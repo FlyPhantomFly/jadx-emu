@@ -1007,13 +1007,77 @@ class Interpreter(private val vm: Vm) {
         return runCatching { hostClass(owner).declaredConstructors.map { c -> DvmCtorHandle(owner, c.parameterTypes.map { classDesc(it) }) as Any? } }.getOrDefault(emptyList())
     }
 
+    private fun checkReflectArg(t: String, v: Any?, m: DexMethod) {
+        if (v is UnknownVal || v == null) {
+            if (v == null && t.length == 1 && t != "V") {
+                throw DvmThrowable("Ljava/lang/IllegalArgumentException;", "argument ${m.ref.argTypes.indexOf(t)} for primitive $t of ${m.declClass}->${m.ref.name} is null")
+            }
+            return
+        }
+        if (t.length == 1 && t != "V") {
+            // primitive parameter: the box must match the primitive
+            val ok = when (t) {
+                "I" -> v is Int; "J" -> v is Long; "Z" -> v is Boolean; "B" -> v is Byte
+                "S" -> v is Short; "C" -> v is Char; "F" -> v is Float; "D" -> v is Double
+                else -> true
+            }
+            if (!ok) {
+                throw DvmThrowable("Ljava/lang/IllegalArgumentException;", "argument ${m.ref.argTypes.indexOf(t)} is ${v.javaClass.simpleName}, expected $t for ${m.declClass}->${m.ref.name}")
+            }
+            return
+        }
+        if (!assignableTo(v, t)) {
+            throw DvmThrowable("Ljava/lang/IllegalArgumentException;", "argument ${m.ref.argTypes.indexOf(t)} is not assignable to $t for ${m.declClass}->${m.ref.name}")
+        }
+    }
+
+    private fun assignableTo(v: Any?, t: String): Boolean = when {
+        t == "Ljava/lang/String;" -> v is String || (v is DvmObject && typeIsOrSuper(v.type, t))
+        t == "Ljava/lang/Class;" -> v is DvmClass || v is Class<*>
+        t == "Ljava/lang/Object;" -> true
+        t.startsWith("[") -> v?.javaClass?.isArray == true || v is DvmObject
+        t.startsWith("L") -> (v as? DvmObject)?.let { typeIsOrSuper(it.type, t) } ?: (v is String || v is DvmClass || v is DvmMethodHandle || v is DvmCtorHandle || v is DvmField || (v != null && v.javaClass.isArray))
+        else -> true
+    }
+
+    private fun typeIsOrSuper(type: String, target: String): Boolean {
+        var cur: String? = type
+        var hops = 0
+        while (cur != null && hops++ < 16) {
+            if (cur == target) return true
+            cur = vm.source.classInfo(cur)?.superType
+        }
+        return false
+    }
+
     private fun invokeHandle(h: DvmMethodHandle, target: Any?, argArr: Any?): Any? {
         val argList = when (argArr) {
             is Array<*> -> argArr.toList()
             null, 0 -> emptyList()
             else -> return UnknownVal(OBJECT)
         }
-        h.dexMethod?.let { return vm.call(it, argList, if (it.isStatic) null else target) }
+        h.dexMethod?.let { m ->
+            // E13: ART's reflective access checks for dex methods (host methods already get them
+            // from java reflection). At this boundary an Integer 0 receiver or argument array is
+            // the dalvik null encoding (E3b leaves it raw here), so it reads as null; an Unknown
+            // receiver or argument never throws and keeps the call Unknown as before.
+            val unknown = target is UnknownVal || argList.any { it is UnknownVal }
+            val recv = if (m.isStatic) null else if (target is Int && target == 0) null else target
+            if (!unknown) {
+                if (!m.isStatic && recv == null) {
+                    throw DvmThrowable("Ljava/lang/NullPointerException;", "reflective invoke of ${m.declClass}->${m.ref.name} on a null receiver")
+                }
+                if (argList.size != m.ref.argTypes.size) {
+                    throw DvmThrowable(
+                        "Ljava/lang/IllegalArgumentException;",
+                        "Wrong number of arguments; expected ${m.ref.argTypes.size}, got ${argList.size} for ${m.declClass}->${m.ref.name}",
+                    )
+                }
+                m.ref.argTypes.forEachIndexed { i, t -> checkReflectArg(t, argList[i], m) }
+            }
+            val r = vm.call(m, argList, recv)
+            return r
+        }
         h.hostMethod?.let { m ->
             // A reflective call dismantled from Method.invoke: when the host method is a
             // java.lang.Class / java.lang.reflect.* member and the target is an emulated
