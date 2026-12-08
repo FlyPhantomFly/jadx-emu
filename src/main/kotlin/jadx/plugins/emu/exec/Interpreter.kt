@@ -150,22 +150,22 @@ class Interpreter(private val vm: Vm) {
             Opcode.RETURN -> return Done(retype(frame.get(r[0]), method.ref.returnType))
             Opcode.RETURN_VOID -> return Done(null)
             Opcode.GOTO -> return Next(idx(method, insn.target))
-            Opcode.IF_EQ -> return branch(method, insn, pc, eq(frame.get(r[0]), frame.get(r[1])))
-            Opcode.IF_NE -> return branch(method, insn, pc, !eq(frame.get(r[0]), frame.get(r[1])))
-            Opcode.IF_LT -> return branch(method, insn, pc, ci2(frame.get(r[0])) < ci2(frame.get(r[1])))
-            Opcode.IF_GE -> return branch(method, insn, pc, ci2(frame.get(r[0])) >= ci2(frame.get(r[1])))
-            Opcode.IF_GT -> return branch(method, insn, pc, ci2(frame.get(r[0])) > ci2(frame.get(r[1])))
-            Opcode.IF_LE -> return branch(method, insn, pc, ci2(frame.get(r[0])) <= ci2(frame.get(r[1])))
-            Opcode.IF_EQZ -> return branch(method, insn, pc, isZero(refOrNullForBranch(frame, r[0])))
-            Opcode.IF_NEZ -> return branch(method, insn, pc, !isZero(refOrNullForBranch(frame, r[0])))
-            Opcode.IF_LTZ -> return branch(method, insn, pc, ci2(frame.get(r[0])) < 0)
-            Opcode.IF_GEZ -> return branch(method, insn, pc, ci2(frame.get(r[0])) >= 0)
-            Opcode.IF_GTZ -> return branch(method, insn, pc, ci2(frame.get(r[0])) > 0)
-            Opcode.IF_LEZ -> return branch(method, insn, pc, ci2(frame.get(r[0])) <= 0)
+            Opcode.IF_EQ -> return branch(method, insn, pc, decided(method, insn, pc, "r${r[0]},r${r[1]}") { eq(frame.get(r[0]), frame.get(r[1])) })
+            Opcode.IF_NE -> return branch(method, insn, pc, decided(method, insn, pc, "r${r[0]},r${r[1]}") { !eq(frame.get(r[0]), frame.get(r[1])) })
+            Opcode.IF_LT -> return branch(method, insn, pc, decided(method, insn, pc, "r${r[0]},r${r[1]}") { ci2(frame.get(r[0])) < ci2(frame.get(r[1])) })
+            Opcode.IF_GE -> return branch(method, insn, pc, decided(method, insn, pc, "r${r[0]},r${r[1]}") { ci2(frame.get(r[0])) >= ci2(frame.get(r[1])) })
+            Opcode.IF_GT -> return branch(method, insn, pc, decided(method, insn, pc, "r${r[0]},r${r[1]}") { ci2(frame.get(r[0])) > ci2(frame.get(r[1])) })
+            Opcode.IF_LE -> return branch(method, insn, pc, decided(method, insn, pc, "r${r[0]},r${r[1]}") { ci2(frame.get(r[0])) <= ci2(frame.get(r[1])) })
+            Opcode.IF_EQZ -> return branch(method, insn, pc, decided(method, insn, pc, "r${r[0]}") { isZero(refOrNullForBranch(frame, r[0])) })
+            Opcode.IF_NEZ -> return branch(method, insn, pc, decided(method, insn, pc, "r${r[0]}") { !isZero(refOrNullForBranch(frame, r[0])) })
+            Opcode.IF_LTZ -> return branch(method, insn, pc, decided(method, insn, pc, "r${r[0]}") { ci2(frame.get(r[0])) < 0 })
+            Opcode.IF_GEZ -> return branch(method, insn, pc, decided(method, insn, pc, "r${r[0]}") { ci2(frame.get(r[0])) >= 0 })
+            Opcode.IF_GTZ -> return branch(method, insn, pc, decided(method, insn, pc, "r${r[0]}") { ci2(frame.get(r[0])) > 0 })
+            Opcode.IF_LEZ -> return branch(method, insn, pc, decided(method, insn, pc, "r${r[0]}") { ci2(frame.get(r[0])) <= 0 })
             Opcode.PACKED_SWITCH, Opcode.SPARSE_SWITCH -> {
                 val sw = insn.payload as? SwitchPayload ?: return Next(pc + 1)
                 val sel = frame.get(r[0])
-                if (sel.unk()) throw VmAbort("unknown switch selector")
+                if (sel.unk()) throw VmAbort("unknown switch selector reg=r${r[0]} at ${method.declClass}->${method.ref.shortId}@${insn.offset.toString(16)}")
                 val k = sw.keys.indexOf(ci(sel))
                 return if (k < 0) Next(pc + 1) else Next(idx(method, insn.offset + sw.targets[k]))
             }
@@ -1389,6 +1389,20 @@ class Interpreter(private val vm: Vm) {
     private fun cmpDouble(a: Double, b: Double, nan: Int) = if (a.isNaN() || b.isNaN()) nan else a.compareTo(b).coerceIn(-1, 1)
 
     private fun isNumeric(v: Any?) = v is Int || v is Long || v is Boolean || v is Char || v is Byte || v is Short
+
+    /**
+     * E12: evaluate a branch decision and name the branch in the unknown-branch abort (the
+     * register(s), the method and the pc), so the wall is locatable from the ABORTED log line
+     * alone.
+     */
+    private fun decided(method: DexMethod, insn: DalvikInsn, pc: Int, regs: String, decision: () -> Boolean): Boolean =
+        try {
+            decision()
+        } catch (e: VmAbort) {
+            if (e.message?.startsWith("unknown branch") == true)
+                throw VmAbort("unknown branch reg=$regs at ${method.declClass}->${method.ref.shortId}@${insn.offset.toString(16)}")
+            throw e
+        }
     private fun isZero(v: Any?): Boolean { if (v.unk()) throw VmAbort("unknown branch"); return if (isNumeric(v)) ci(v) == 0 else v == null }
     private fun ci2(v: Any?): Int { if (v.unk()) throw VmAbort("unknown branch"); return ci(v) }
     private fun eq(a: Any?, b: Any?): Boolean {

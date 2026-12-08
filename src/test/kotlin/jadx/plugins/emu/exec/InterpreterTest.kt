@@ -487,7 +487,8 @@ class InterpreterTest {
         assertInstanceOf(UnknownVal::class.java, r)
         assertEquals("I", (r as UnknownVal).type)
         val abort = diags.single { it.kind == Diagnostic.Kind.ABORTED }
-        assertEquals("unknown branch", abort.detail)
+        // E12: the message names the register and the pc
+        assertEquals("unknown branch reg=r1 at $c->f(I)I@0", abort.detail)
         assertEquals("$c->f(I)I", "${abort.ref.declClass}->${abort.ref.shortId}")
     }
 
