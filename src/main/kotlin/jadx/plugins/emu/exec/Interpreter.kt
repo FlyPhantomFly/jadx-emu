@@ -544,6 +544,10 @@ class Interpreter(private val vm: Vm) {
         val hooked = try { vm.hooks.runHooks(vm, ref, recv, args) } catch (t: DvmThrowable) { return routeThrow(method, insn.offset, t, frame) }
         if (hooked != null && hooked.replaced) {
             val replaced = retype(hooked.result, ref.returnType)
+            // A hook on <init> may supply the constructed object: the register still holds the
+            // new-instance placeholder, so replace it there (the direct host path does the same
+            // in its construct branch below).
+            if (ref.name == "<init>" && recv is UninitHost && replaced != null && replaced !is UnknownVal) frame.replace(recv, replaced)
             frame.result = try { hookAfters(ref, recv, args, replaced) } catch (t: DvmThrowable) { return routeThrow(method, insn.offset, t, frame) }
             frame.resultType = ref.returnType
             return Next(pc + 1)
