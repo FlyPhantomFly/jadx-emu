@@ -7,9 +7,12 @@ import jadx.plugins.emu.TestDex.cls
 import jadx.plugins.emu.TestDex.method
 import jadx.plugins.emu.TestDex.run
 import jadx.plugins.emu.TestDex.staticMethod
+import jadx.plugins.emu.api.Hooks
+import jadx.plugins.emu.exec.runtime.DvmObject
 import jadx.plugins.emu.exec.runtime.UnknownVal
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertInstanceOf
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
 /**
@@ -269,5 +272,216 @@ class ReflectAccessChecksTest {
     @Test
     fun correctArityReflectiveInvokeStillRuns() {
         assertEquals("one-arg", run(source9, "LDec9;", "direct()Ljava/lang/String;"))
+    }
+
+    // --- E14: three-valued assignability and the mark-aware qualifier ------------------
+
+    /** An app class extending android.app.Activity (the framework stub provides the class and
+     *  its interfaces: ComponentCallbacks2 extends ComponentCallbacks). */
+    private val actCls = """
+        .method public constructor <init>()V
+            .registers 1
+            invoke-direct {p0}, Landroid/app/Activity;-><init>()V
+            return-void
+        .end method
+    """
+
+    private val decI = cls("LDecI;", """
+        .method public d()Ljava/lang/String;
+            .registers 1
+            const-string v0, "instance-zero-arg"
+            return-object v0
+        .end method
+    """)
+
+    /** E14: an app class extending android.app.Activity cast to an interface the Activity
+     *  implements must NOT throw. The pre-E14 super-only walk missed interfaces and answered
+     *  NO, throwing a spurious ClassCastException whenever the chain left the known classes. */
+    private val sourceE14a = assemble(dec, cls("LMyAct;", actCls, "Landroid/app/Activity;") + staticMethod("castIface()Ljava/lang/String;", 2, """
+        new-instance v0, LMyAct;
+        invoke-direct {v0}, LMyAct;-><init>()V
+        check-cast v0, Landroid/content/ComponentCallbacks;
+        const-string v0, "ok"
+        return-object v0
+    """))
+
+    @Test
+    fun castToImplementedInterfaceDoesNotThrow() {
+        assertEquals("ok", run(sourceE14a, "LMyAct;", "castIface()Ljava/lang/String;"))
+    }
+
+    /** E14: a PROVEN mismatch still throws - an instance of a source class that implements
+     *  nothing, cast to a source interface: the chain (LPlain; -> Object via the host tier)
+     *  resolves end to end and never matches. */
+    private val sourceE14b = assemble(dec,
+        cls("LPlain;", """
+        .method public constructor <init>()V
+            .registers 1
+            invoke-direct {p0}, Ljava/lang/Object;-><init>()V
+            return-void
+        .end method
+    """),
+        ".class public interface abstract LMyIf;\n.super Ljava/lang/Object;\n",
+        cls("LAppPlain;", staticMethod("castIf()Ljava/lang/String;", 2, """
+        new-instance v0, LPlain;
+        invoke-direct {v0}, LPlain;-><init>()V
+        :try_start
+        check-cast v0, LMyIf;
+        const-string v0, "no-throw"
+        return-object v0
+        :try_end
+        .catch Ljava/lang/Throwable; {:try_start .. :try_end} :h
+        :h
+        move-exception v0
+        const-string v0, "caught"
+        return-object v0
+    """)))
+
+    @Test
+    fun provenMismatchCastStillThrows() {
+        assertEquals("caught", run(sourceE14b, "LAppPlain;", "castIf()Ljava/lang/String;"))
+    }
+
+    /** E14: the interface walk on the SOURCE tier: a source class implementing a source
+     *  interface casts to it (YES, proven by the source's own hierarchy). */
+    private val sourceE14g = assemble(dec,
+        cls("LBase;", """
+        .method public constructor <init>()V
+            .registers 1
+            invoke-direct {p0}, Ljava/lang/Object;-><init>()V
+            return-void
+        .end method
+    """),
+        ".class public interface abstract LMyIf2;\n.super Ljava/lang/Object;\n",
+        cls("LBaseIf;", ".implements LMyIf2;\n" + """
+        .method public constructor <init>()V
+            .registers 1
+            invoke-direct {p0}, Ljava/lang/Object;-><init>()V
+            return-void
+        .end method
+    """),
+        cls("LAppBase;", staticMethod("castIf2()Ljava/lang/String;", 2, """
+        new-instance v0, LBaseIf;
+        invoke-direct {v0}, LBaseIf;-><init>()V
+        check-cast v0, LMyIf2;
+        const-string v0, "ok"
+        return-object v0
+    """)))
+
+    @Test
+    fun sourceTierInterfaceCastSucceeds() {
+        assertEquals("ok", run(sourceE14g, "LAppBase;", "castIf2()Ljava/lang/String;"))
+    }
+
+    /** E14: a chain that leaves the known classes is UNKNOWN and the cast proceeds. A
+     *  hook-returned value of a class missing from the source and the host, cast to a
+     *  resolvable interface: the pre-E14 walk answered NO and threw a spurious CCE. */
+    private val sourceE14c = assemble(dec, cls("LSource;", staticMethod("make()Ljava/lang/Object;", 1, """
+        const/4 v0, 0
+        return-object v0
+    """)) + staticMethod("castUnknown()Ljava/lang/String;", 2, """
+        invoke-static {}, LSource;->make()Ljava/lang/Object;
+        move-result-object v0
+        check-cast v0, Ljava/lang/Cloneable;
+        const-string v0, "ok"
+        return-object v0
+    """))
+
+    @Test
+    fun unknownChainCastProceeds() {
+        val hooks = Hooks().apply {
+            hookAfter("LSource;->make()Ljava/lang/Object;") { replace(DvmObject("Lcom/nope/Value;")) }
+        }
+        val vm = TestDex.vm(sourceE14c, hooks = hooks)
+        assertEquals("ok", vm.invoke(TestDex.method(sourceE14c, "LSource;", "castUnknown()Ljava/lang/String;")))
+    }
+
+    /** E14: the mark-aware qualifier. A MARKED Integer 0 receiver (a real boxed zero from
+     *  Integer.valueOf) is not the null encoding: the receiver-assignability check proves
+     *  java.lang.Integer is not the declaring class and throws the receiver IAE. */
+    private val sourceE14d = assemble(decI, cls("LAppI;", staticMethod("go()Ljava/lang/String;", 8, """
+        const-class v1, LDecI;
+        const-string v2, "d"
+        const/4 v3, 0
+        new-array v3, v3, [Ljava/lang/Class;
+        invoke-virtual {v1, v2, v3}, Ljava/lang/Class;->getMethod(Ljava/lang/String;[Ljava/lang/Class;)Ljava/lang/reflect/Method;
+        move-result-object v1
+        const/16 v4, 0
+        invoke-static {v4}, Ljava/lang/Integer;->valueOf(I)Ljava/lang/Integer;
+        move-result-object v5
+        const/4 v6, 0
+        new-array v6, v6, [Ljava/lang/Object;
+        :try_start
+        invoke-virtual {v1, v5, v6}, Ljava/lang/reflect/Method;->invoke(Ljava/lang/Object;[Ljava/lang/Object;)Ljava/lang/Object;
+        move-result-object v4
+        check-cast v4, Ljava/lang/String;
+        return-object v4
+        :try_end
+        .catch Ljava/lang/Throwable; {:try_start .. :try_end} :h
+        :h
+        move-exception v4
+        invoke-virtual {v4}, Ljava/lang/Throwable;->getMessage()Ljava/lang/String;
+        move-result-object v4
+        return-object v4
+    """)))
+
+    @Test
+    fun markedIntegerReceiverIsAnAssignabilityError() {
+        val msg = run(sourceE14d, "LAppI;", "go()Ljava/lang/String;") as String
+        assertTrue(msg.contains("not assignable"), msg)
+    }
+
+    /** The unmarked encoding (const/4 0 in both slots) stays the null encoding: NPE, as E13. */
+    private val sourceE14e = assemble(decI, cls("LAppI2;", staticMethod("go()Ljava/lang/String;", 8, """
+        const-class v1, LDecI;
+        const-string v2, "d"
+        const/4 v3, 0
+        new-array v3, v3, [Ljava/lang/Class;
+        invoke-virtual {v1, v2, v3}, Ljava/lang/Class;->getMethod(Ljava/lang/String;[Ljava/lang/Class;)Ljava/lang/reflect/Method;
+        move-result-object v1
+        const/4 v5, 0
+        const/4 v6, 0
+        :try_start
+        invoke-virtual {v1, v5, v6}, Ljava/lang/reflect/Method;->invoke(Ljava/lang/Object;[Ljava/lang/Object;)Ljava/lang/Object;
+        move-result-object v4
+        check-cast v4, Ljava/lang/String;
+        return-object v4
+        :try_end
+        .catch Ljava/lang/Throwable; {:try_start .. :try_end} :h
+        :h
+        move-exception v4
+        invoke-virtual {v4}, Ljava/lang/Throwable;->getMessage()Ljava/lang/String;
+        move-result-object v4
+        return-object v4
+    """)))
+
+    @Test
+    fun unmarkedIntegerReceiverStaysNullEncoding() {
+        val msg = run(sourceE14e, "LAppI2;", "go()Ljava/lang/String;") as String
+        assertTrue(msg.contains("null receiver"), msg)
+    }
+
+    /** A static method ignores the receiver even when it is a marked Integer 0. */
+    private val sourceE14f = assemble(dec, cls("LAppS;", staticMethod("go()Ljava/lang/String;", 8, """
+        const-class v1, LDec;
+        const-string v2, "d0"
+        const/4 v3, 0
+        new-array v3, v3, [Ljava/lang/Class;
+        invoke-virtual {v1, v2, v3}, Ljava/lang/Class;->getMethod(Ljava/lang/String;[Ljava/lang/Class;)Ljava/lang/reflect/Method;
+        move-result-object v1
+        const/16 v4, 0
+        invoke-static {v4}, Ljava/lang/Integer;->valueOf(I)Ljava/lang/Integer;
+        move-result-object v5
+        const/4 v6, 0
+        new-array v6, v6, [Ljava/lang/Object;
+        invoke-virtual {v1, v5, v6}, Ljava/lang/reflect/Method;->invoke(Ljava/lang/Object;[Ljava/lang/Object;)Ljava/lang/Object;
+        move-result-object v4
+        check-cast v4, Ljava/lang/String;
+        return-object v4
+    """)))
+
+    @Test
+    fun staticMethodIgnoresMarkedIntegerReceiver() {
+        assertEquals("zero-arg", run(sourceE14f, "LAppS;", "go()Ljava/lang/String;"))
     }
 }

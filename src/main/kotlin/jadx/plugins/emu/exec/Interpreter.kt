@@ -199,8 +199,10 @@ class Interpreter(private val vm: Vm) {
                 val o = refOrNull(frame, r[0]); val ct = (insn.ref as TypeRef).desc
                 if (!o.unk() && o != null) {
                     val vt = valueType(o)
-                    if (vt != null) {
-                        if (!isAssignable(vt, ct)) return routeThrow(method, insn.offset, DvmThrowable("Ljava/lang/ClassCastException;", null), frame)
+                    // E14: a cast throws only on a PROVEN mismatch; a chain that leaves the
+                    // known classes proceeds (the pre-E13 behaviour).
+                    if (vt != null && assignabilityOf(o, ct) == Assignability.NO) {
+                        return routeThrow(method, insn.offset, DvmThrowable("Ljava/lang/ClassCastException;", null), frame)
                     }
                 }
                 // after a reference-consuming read the register takes the gate's interpretation:
@@ -533,6 +535,7 @@ class Interpreter(private val vm: Vm) {
         val ref = insn.ref as MethodRef
         if (!hasReceiver) vm.ensureClinit(ref.declClass)
         val (recvRaw, args) = gatherArgs(insn, frame, ref, hasReceiver)
+        convertReflectNulls(ref, insn, frame, hasReceiver, args)
         val recv = if (hasReceiver) refOrNull(frame, insn.regs[0]) else recvRaw
         val hooked = try { vm.hooks.runHooks(vm, ref, recv, args) } catch (t: DvmThrowable) { return routeThrow(method, insn.offset, t, frame) }
         if (hooked != null && hooked.replaced) {
@@ -625,6 +628,28 @@ class Interpreter(private val vm: Vm) {
             i += if (t == "J" || t == "D") 2 else 1
         }
         return recv to args
+    }
+
+    /** E13/E14: the reflective boundary slots whose unmarked Integer reads as the dalvik null
+     *  encoding (a marked Integer is a real boxed value and stays). */
+    private val reflectNullSlots = mapOf(
+        "Ljava/lang/reflect/Method;" to mapOf("invoke" to intArrayOf(0, 1)),
+        "Ljava/lang/reflect/Constructor;" to mapOf("newInstance" to intArrayOf(0)),
+        "Ljava/lang/Class;" to mapOf("cast" to intArrayOf(0)),
+    )
+
+    private fun convertReflectNulls(ref: MethodRef, insn: DalvikInsn, frame: Frame, hasReceiver: Boolean, args: MutableList<Any?>) {
+        val slots = reflectNullSlots[ref.declClass]?.get(ref.name) ?: return
+        var idx = if (hasReceiver) 1 else 0
+        val regOf = HashMap<Int, Int>()
+        ref.argTypes.forEachIndexed { i, t ->
+            regOf[i] = idx
+            idx += if (t == "J" || t == "D") 2 else 1
+        }
+        for (s in slots) {
+            val r = regOf[s] ?: continue
+            args[s] = refOrNull(frame, insn.regs[r])
+        }
     }
 
     private fun invokeCustom(insn: DalvikInsn, frame: Frame) {
@@ -766,8 +791,9 @@ class Interpreter(private val vm: Vm) {
             } to "Z"
             "isAssignableFrom" -> classOf(args.getOrNull(0))?.let { isAssignable(it.desc, d) } to "Z"
             "cast" -> args.getOrNull(0).let { o ->
-                val vt = if (o == null || o == 0 || o.unk()) null else valueType(o)
-                if (vt != null && !isAssignable(vt, d)) throw DvmThrowable("Ljava/lang/ClassCastException;", "${className(vt)} cannot be cast to ${className(d)}")
+                val vt = if (o == null || o.unk()) null else valueType(o)
+                // E14: proven mismatches only; the unmarked null encoding already arrived as null
+                if (vt != null && assignabilityOf(o, d) == Assignability.NO) throw DvmThrowable("Ljava/lang/ClassCastException;", "${className(vt)} cannot be cast to ${className(d)}")
                 o
             } to OBJECT
             "desiredAssertionStatus" -> false to "Z"
@@ -1026,46 +1052,83 @@ class Interpreter(private val vm: Vm) {
             }
             return
         }
-        if (!assignableTo(v, t)) {
-            throw DvmThrowable("Ljava/lang/IllegalArgumentException;", "argument ${m.ref.argTypes.indexOf(t)} is not assignable to $t for ${m.declClass}->${m.ref.name}")
+        // E14: a reference parameter throws only on a PROVEN mismatch; an unresolvable chain
+        // proceeds (the pre-E13 behaviour).
+        if (assignabilityOf(v, t) == Assignability.NO) {
+            throw DvmThrowable("Ljava/lang/IllegalArgumentException;", "argument ${m.ref.argTypes.indexOf(t)} is ${v.javaClass.simpleName}, not assignable to $t for ${m.declClass}->${m.ref.name}")
         }
     }
 
-    private fun assignableTo(v: Any?, t: String): Boolean = when {
-        t == "Ljava/lang/String;" -> v is String || (v is DvmObject && typeIsOrSuper(v.type, t))
-        t == "Ljava/lang/Class;" -> v is DvmClass || v is Class<*>
-        t == "Ljava/lang/Object;" -> true
-        t.startsWith("[") -> v?.javaClass?.isArray == true || v is DvmObject
-        t.startsWith("L") -> (v as? DvmObject)?.let { typeIsOrSuper(it.type, t) } ?: (v is String || v is DvmClass || v is DvmMethodHandle || v is DvmCtorHandle || v is DvmField || (v != null && v.javaClass.isArray))
-        else -> true
+    /**
+     * E14: three-valued assignability for the reflective checks and check-cast. [Assignability.NO]
+     * is proven only when every class on the walked chain resolves - from the VM's source (hidden
+     * dexes included) or, for classes the source lacks, from the host JVM. A class missing from
+     * both gives [Assignability.UNKNOWN], and the caller proceeds instead of throwing (the
+     * pre-E13 behaviour). The walk covers superclasses AND interfaces, on both tiers.
+     */
+    private fun assignabilityOf(v: Any?, t: String): Assignability {
+        val start = valueType(v) ?: return Assignability.UNKNOWN
+        return typeAssignability(start, t)
     }
 
-    private fun typeIsOrSuper(type: String, target: String): Boolean {
-        var cur: String? = type
-        var hops = 0
-        while (cur != null && hops++ < 16) {
-            if (cur == target) return true
-            cur = vm.source.classInfo(cur)?.superType
+    private fun typeAssignability(start: String, t: String): Assignability {
+        if (t == "Ljava/lang/Object;") return Assignability.YES
+        if (start == t) return Assignability.YES
+        if (t.startsWith("[")) {
+            if (!start.startsWith("[")) return Assignability.NO
+            val ve = start.substring(1); val te = t.substring(1)
+            if (ve.length == 1 && te.length == 1) return if (ve == te) Assignability.YES else Assignability.NO
+            if (ve.length == 1 || te.length == 1) return Assignability.UNKNOWN
+            return typeAssignability(ve, te)
         }
-        return false
+        if (start.startsWith("[")) return Assignability.NO
+        if (start.length == 1 || t.length == 1) return Assignability.UNKNOWN
+        val seen = HashSet<String>()
+        val stack = ArrayDeque<String>()
+        stack.addLast(start)
+        while (stack.isNotEmpty()) {
+            val cur = stack.removeLast()
+            if (!seen.add(cur)) continue
+            if (cur == t) return Assignability.YES
+            val info = vm.source.classInfo(cur)
+            if (info != null) {
+                info.superType?.let { stack.addLast(it) }
+                info.interfaces.forEach { stack.addLast(it) }
+                continue
+            }
+            // not in the source: the host JVM's hierarchy is authoritative when it knows the class
+            val hc = runCatching { hostClass(cur) }.getOrNull() ?: return Assignability.UNKNOWN
+            hc.superclass?.let { stack.addLast(classDesc(it)) }
+            hc.interfaces.forEach { stack.addLast(classDesc(it)) }
+        }
+        return Assignability.NO
     }
+
+    /** E14: the outcome of a proven-or-unknown assignability walk. */
+    private enum class Assignability { YES, NO, UNKNOWN }
 
     private fun invokeHandle(h: DvmMethodHandle, target: Any?, argArr: Any?): Any? {
         val argList = when (argArr) {
             is Array<*> -> argArr.toList()
-            null, 0 -> emptyList()
+            null -> emptyList()
+            // a marked non-array in the varargs slot (a real boxed value, incl. a marked
+            // Integer 0) is not the null encoding; the pre-E13 behaviour returns Unknown (E14)
             else -> return UnknownVal(OBJECT)
         }
         h.dexMethod?.let { m ->
             // E13: ART's reflective access checks for dex methods (host methods already get them
-            // from java reflection). At this boundary an Integer 0 receiver or argument array is
-            // the dalvik null encoding (E3b leaves it raw here), so it reads as null; an Unknown
-            // receiver or argument never throws and keeps the call Unknown as before.
+            // from java reflection). The unmarked Integer 0 null encoding was already read as
+            // null at the invoke site (the mark-aware qualifier, E14); an Unknown receiver or
+            // argument never throws and keeps the call Unknown as before.
             val unknown = target is UnknownVal || argList.any { it is UnknownVal }
-            val recv = if (m.isStatic) null else if (target is Int && target == 0) null else target
+            val recv = if (m.isStatic) null else target
             if (!unknown) {
                 if (!m.isStatic && recv == null) {
                     throw DvmThrowable("Ljava/lang/NullPointerException;", "reflective invoke of ${m.declClass}->${m.ref.name} on a null receiver")
+                }
+                // ART's order: an unassignable receiver is IAE, before the count check
+                if (!m.isStatic && recv != null && assignabilityOf(recv, m.declClass) == Assignability.NO) {
+                    throw DvmThrowable("Ljava/lang/IllegalArgumentException;", "receiver ${recv.javaClass.simpleName} is not assignable to ${m.declClass} for ${m.declClass}->${m.ref.name}")
                 }
                 if (argList.size != m.ref.argTypes.size) {
                     throw DvmThrowable(
