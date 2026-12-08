@@ -995,7 +995,11 @@ class Interpreter(private val vm: Vm) {
         while (cur != null) {
             val info = vm.source.classInfo(cur) ?: break
             val cands = vm.source.methodsByName(cur, name)
-            val m = cands.firstOrNull { it.ref.argTypes == params } ?: cands.firstOrNull { it.ref.argTypes.size == params.size }
+            // E13 follow-up: the exact parameter types only. The old same-arity fallback ran the
+            // WRONG overload (the R.1 mechanism: the invoke then "succeeded" where ART throws),
+            // and the lenient symbol handle made the invoke fall through to Unknown. ART reports
+            // NoSuchMethodException at getMethod, and the app's catch takes it.
+            val m = cands.firstOrNull { it.ref.argTypes == params }
             if (m != null) return DvmMethodHandle(m, null)
             if (declaredOnly) break
             cur = info.superType
@@ -1008,6 +1012,12 @@ class Interpreter(private val vm: Vm) {
             else runCatching { hc.getMethod(name, *types) }.getOrElse { hc.getDeclaredMethod(name, *types) }
         }.getOrNull()
         if (hostM != null) return DvmMethodHandle(null, hostM)
+        // a source-resolvable owner means this is a dex lookup that genuinely has no such
+        // method: ART's NoSuchMethodException. Unresolvable owners (framework classes the host
+        // also lacks) keep the symbol handle for the stub layer.
+        if (vm.source.classInfo(owner) != null) {
+            throw DvmThrowable("Ljava/lang/NoSuchMethodException;", "no method $owner->$name with parameter types $params")
+        }
         return DvmMethodHandle(null, null, MethodRef(owner, name, params, OBJECT))
     }
 

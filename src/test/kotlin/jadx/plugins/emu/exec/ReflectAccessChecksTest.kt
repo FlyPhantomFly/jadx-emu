@@ -49,7 +49,7 @@ class ReflectAccessChecksTest {
         const-string v2, "d1"
         const/4 v3, 1
         new-array v3, v3, [Ljava/lang/Class;
-        const-class v4, Ljava/lang/Integer;
+        sget-object v4, Ljava/lang/Integer;->TYPE:Ljava/lang/Class;
         const/4 v5, 0
         aput-object v4, v3, v5
         invoke-virtual {v1, v2, v3}, Ljava/lang/Class;->getMethod(Ljava/lang/String;[Ljava/lang/Class;)Ljava/lang/reflect/Method;
@@ -116,7 +116,7 @@ class ReflectAccessChecksTest {
         const-string v2, "d1"
         const/4 v3, 1
         new-array v3, v3, [Ljava/lang/Class;
-        const-class v4, Ljava/lang/Integer;
+        sget-object v4, Ljava/lang/Integer;->TYPE:Ljava/lang/Class;
         const/4 v5, 0
         aput-object v4, v3, v5
         invoke-virtual {v1, v2, v3}, Ljava/lang/Class;->getMethod(Ljava/lang/String;[Ljava/lang/Class;)Ljava/lang/reflect/Method;
@@ -141,7 +141,7 @@ class ReflectAccessChecksTest {
         const-string v2, "d1"
         const/4 v3, 1
         new-array v3, v3, [Ljava/lang/Class;
-        const-class v4, Ljava/lang/Integer;
+        sget-object v4, Ljava/lang/Integer;->TYPE:Ljava/lang/Class;
         const/4 v5, 0
         aput-object v4, v3, v5
         invoke-virtual {v1, v2, v3}, Ljava/lang/Class;->getMethod(Ljava/lang/String;[Ljava/lang/Class;)Ljava/lang/reflect/Method;
@@ -172,7 +172,7 @@ class ReflectAccessChecksTest {
         const-string v2, "d1"
         const/4 v3, 1
         new-array v3, v3, [Ljava/lang/Class;
-        const-class v4, Ljava/lang/Integer;
+        sget-object v4, Ljava/lang/Integer;->TYPE:Ljava/lang/Class;
         const/4 v5, 0
         aput-object v4, v3, v5
         invoke-virtual {v1, v2, v3}, Ljava/lang/Class;->getMethod(Ljava/lang/String;[Ljava/lang/Class;)Ljava/lang/reflect/Method;
@@ -205,7 +205,7 @@ class ReflectAccessChecksTest {
         const-class v1, LDec;
         const/4 v3, 1
         new-array v3, v3, [Ljava/lang/Class;
-        const-class v4, Ljava/lang/Integer;
+        sget-object v4, Ljava/lang/Integer;->TYPE:Ljava/lang/Class;
         const/4 v5, 0
         aput-object v4, v3, v5
         invoke-virtual {v1, v3}, Ljava/lang/Class;->getConstructor([Ljava/lang/Class;)Ljava/lang/reflect/Constructor;
@@ -248,7 +248,7 @@ class ReflectAccessChecksTest {
         const-string v2, "d1"
         const/4 v3, 1
         new-array v3, v3, [Ljava/lang/Class;
-        const-class v4, Ljava/lang/Integer;
+        sget-object v4, Ljava/lang/Integer;->TYPE:Ljava/lang/Class;
         const/4 v5, 0
         aput-object v4, v3, v5
         invoke-virtual {v1, v2, v3}, Ljava/lang/Class;->getMethod(Ljava/lang/String;[Ljava/lang/Class;)Ljava/lang/reflect/Method;
@@ -483,5 +483,36 @@ class ReflectAccessChecksTest {
     @Test
     fun staticMethodIgnoresMarkedIntegerReceiver() {
         assertEquals("zero-arg", run(sourceE14f, "LAppS;", "go()Ljava/lang/String;"))
+    }
+
+    /** E13 follow-up (the same-arity fallback in getMethod): a dex getMethod whose parameter
+     *  types match no overload throws NoSuchMethodException (ART), which the app's catch takes.
+     *  On the pre-fix engine the same-arity fallback returned the WRONG method and the invoke
+     *  ran it (the R.1 mechanism), or the lookup fell through to a symbol handle whose invoke
+     *  returned Unknown. */
+    private val sourceE13b = assemble(dec, cls("LAppG;", staticMethod("go()Ljava/lang/String;", 6, """
+        const-class v1, LDec;
+        const-string v2, "d1"
+        const/4 v3, 1
+        new-array v3, v3, [Ljava/lang/Class;
+        const-class v4, Ljava/lang/String;
+        const/4 v5, 0
+        aput-object v4, v3, v5
+        :try_start
+        invoke-virtual {v1, v2, v3}, Ljava/lang/Class;->getMethod(Ljava/lang/String;[Ljava/lang/Class;)Ljava/lang/reflect/Method;
+        move-result-object v1
+        const-string v4, "no-throw"
+        return-object v4
+        :try_end
+        .catch Ljava/lang/Throwable; {:try_start .. :try_end} :h
+        :h
+        move-exception v4
+        const-string v4, "caught"
+        return-object v4
+    """)))
+
+    @Test
+    fun getMethodWithMismatchedParamsThrowsNoSuchMethod() {
+        assertEquals("caught", run(sourceE13b, "LAppG;", "go()Ljava/lang/String;"))
     }
 }
