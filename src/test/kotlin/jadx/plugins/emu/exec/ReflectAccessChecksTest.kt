@@ -25,7 +25,13 @@ import org.junit.jupiter.api.Test
  */
 class ReflectAccessChecksTest {
     // the decryptor the reflective lookups target
-    private val dec = cls("LDec;", staticMethod("d1(I)Ljava/lang/String;", 1, """
+    private val dec = cls("LDec;", """
+        .method public constructor <init>()V
+            .registers 1
+            invoke-direct {p0}, Ljava/lang/Object;-><init>()V
+            return-void
+        .end method
+    """ + staticMethod("d1(I)Ljava/lang/String;", 1, """
         const-string v0, "one-arg"
         return-object v0
     """) + staticMethod("d0()Ljava/lang/String;", 1, """
