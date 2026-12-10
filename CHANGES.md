@@ -1,5 +1,9 @@
 # Changes
 
+## 0.4.8
+
+The bundled framework values cover two more API 33 queries, so code that branches on them no longer reads an Unknown and spins. `KeyEvent.getMaxKeyCode()` returns `304` (`LAST_KEYCODE` / `KEYCODE_DEMO_APP_4`) and `ViewConfiguration.getScrollFriction()` returns `0.015f` (`SCROLL_FRICTION`). No API changes.
+
 ## 0.4.7
 
 An aborted class initializer is no longer cached as finished. A limit abort or a throwing initializer leaves the statics snapshot cache empty, so a later VM retries with its own limits, and the abort is reported. A half-initialized class is never read as finished. No API changes.

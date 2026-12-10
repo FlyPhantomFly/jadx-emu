@@ -277,6 +277,12 @@ class Hooks private constructor(val env: AndroidEnv, private val parent: Hooks?)
         builtin("Landroid/util/Log;->getStackTraceString") { replace("") }
         for (cls in listOf("Ljava/lang/Thread;", "Ljava/lang/Throwable;", "Ljava/lang/Exception;", "Ljava/lang/RuntimeException;"))
             builtin("$cls->getStackTrace") { vm.syntheticCaller?.let { c -> replace(Array(16) { StackTraceElement(c, "m$it", "Source.java", it + 1) }) } }
+        // API 33 (android-13.0.0_r1): KeyEvent.getMaxKeyCode() returns LAST_KEYCODE =
+        // KEYCODE_DEMO_APP_4 = 304; ViewConfiguration.getScrollFriction() returns
+        // SCROLL_FRICTION = 0.015f. Without these the framework stub jar has no body, so the
+        // call is MISSING_STUB and the caller branches on an Unknown.
+        builtin("Landroid/view/KeyEvent;->getMaxKeyCode") { replace(304) }
+        builtin("Landroid/view/ViewConfiguration;->getScrollFriction") { replace(0.015f) }
     }
 
     private fun base64Encode(args: List<Any?>, toStr: Boolean): Any? {

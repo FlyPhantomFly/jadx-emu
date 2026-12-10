@@ -64,6 +64,14 @@ class HooksStubsTest {
             invoke-static {v0, p0}, Landroid/util/Log;->d(Ljava/lang/String;Ljava/lang/String;)I
             move-result v0
             return v0
+        """) + staticMethod("maxKeyCode()I", 1, """
+            invoke-static {}, Landroid/view/KeyEvent;->getMaxKeyCode()I
+            move-result v0
+            return v0
+        """) + staticMethod("scrollFriction()F", 1, """
+            invoke-static {}, Landroid/view/ViewConfiguration;->getScrollFriction()F
+            move-result v0
+            return v0
         """)))
 
     private fun radio(hooks: Hooks): Any? = TestDex.call(TestDex.vm(source, hooks = hooks), source, c, "radio()Ljava/lang/String;")
@@ -147,6 +155,14 @@ class HooksStubsTest {
         hooks.hook("$c->twice") { order.add("name2"); replace(2) }
         assertEquals(3, TestDex.call(TestDex.vm(source, hooks = hooks), source, c, "f(I)I", 7))
         assertEquals(listOf("exact", "name2"), order)
+    }
+
+    @Test
+    fun api33FrameworkValuesAreConcrete() {
+        val vm = TestDex.vm(source)
+        // API 33: KeyEvent.LAST_KEYCODE = KEYCODE_DEMO_APP_4 = 304; SCROLL_FRICTION = 0.015f.
+        assertEquals(304, TestDex.call(vm, source, c, "maxKeyCode()I"))
+        assertEquals(0.015f, TestDex.call(vm, source, c, "scrollFriction()F"))
     }
 
     @Test
