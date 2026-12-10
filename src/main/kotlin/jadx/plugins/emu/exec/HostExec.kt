@@ -114,8 +114,8 @@ class HostExec(
         return unknown(Kind.HOST_THREW, ref, type, "host threw ${cause.javaClass.name}")
     }
 
-    private fun usable(v: Any?) = v != null && v !is UnknownVal && v !is DvmObject && v !is UninitHost
-    private fun argsUsable(args: List<Any?>) = args.all { it !is UnknownVal && it !is DvmObject && it !is UninitHost }
+    private fun usable(v: Any?) = v != null && v !is UnknownVal && v !is DvmObject && v !is UninitHost && !vm.arrayElementsUnknown(v)
+    private fun argsUsable(args: List<Any?>) = args.all { it !is UnknownVal && it !is DvmObject && it !is UninitHost && !vm.arrayElementsUnknown(it) }
 
     private fun paramClasses(types: List<String>): Array<Class<*>> = Array(types.size) { hostClass(types[it]) }
     private fun marshalArgs(types: List<String>, args: List<Any?>): Array<Any?> = Array(types.size) { marshal(types[it], args[it]) }

@@ -106,6 +106,7 @@ class Dataflow(private val vm: Vm) {
         override fun iget(obj: Any?, key: String, type: String): Any? {
             val ctx = vm.ctx
             if (ctx != null && (key in ctx.mutableFields || type in EngineContext.MUTABLE_CONTAINER_TYPES)) return UnknownVal(type)
+            if (obj is DvmObject && obj.fieldsOpaque) return UnknownVal(type)
             return if (obj is DvmObject) obj.fields[key] ?: UnknownVal(type) else UnknownVal(type)
         }
         override fun iput(obj: Any?, key: String, v: Any?) {
@@ -273,17 +274,11 @@ class Dataflow(private val vm: Vm) {
     }
 
     private fun havocCall(name: String, recv: Any?, args: List<Any?>) {
-        if (name != "<init>") havocObject(recv)
-        for (a in args) havocObject(a)
-    }
-
-    private fun havocObject(v: Any?) {
-        if (v !is DvmObject) return
-        for (k in v.fields.keys.toList()) {
-            val cur = v.fields[k]
-            if (cur is UnknownVal) continue
-            weak(v.fields, k, UnknownVal(typeOf(cur) ?: "Ljava/lang/Object;"))
-        }
+        // the same rule as the concrete interpreter: receiver and arguments, one level deep;
+        // an uninitialized receiver of <init> is not marked
+        val marked = interp.markUnknownEffects(if (name == "<init>") null else recv, args)
+        // the mark writes the shared field maps directly, so summaries that read them are stale
+        if (marked) { heapVersion++; summaryCache.clear() }
     }
 
     private fun propagate(method: DexMethod, inS: Array<State?>, enqueue: (Int) -> Unit, offset: Int, incoming: State) {

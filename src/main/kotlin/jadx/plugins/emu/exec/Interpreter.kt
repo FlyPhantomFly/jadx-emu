@@ -326,7 +326,7 @@ class Interpreter(private val vm: Vm) {
             Opcode.AGET, Opcode.AGET_BOOLEAN, Opcode.AGET_BYTE, Opcode.AGET_BYTE_BOOLEAN, Opcode.AGET_CHAR,
             Opcode.AGET_SHORT, Opcode.AGET_OBJECT, Opcode.AGET_WIDE -> {
                 val a = frame.get(r[1]); val ix = frame.get(r[2])
-                val v = if (a == null || a.unk() || ix.unk()) UnknownVal(agetType(a, insn.opcode))
+                val v = if (a == null || a.unk() || ix.unk() || vm.arrayElementsUnknown(a)) UnknownVal(agetType(a, insn.opcode))
                 else runCatching { java.lang.reflect.Array.get(a, ci(ix)) }.getOrElse { throw VmAbort("aget") }
                 if (insn.opcode == Opcode.AGET_WIDE) frame.setWide(r[0], v) else {
                     frame.set(r[0], v)
@@ -350,7 +350,11 @@ class Interpreter(private val vm: Vm) {
             Opcode.IGET -> {
                 val fr = insn.ref as FieldRef; val o = frame.get(r[1])
                 val k = fieldKey(fr, statics = false)   // E11: the declaring class's key
-                fieldSet(frame, r[0], if (o is DvmObject) (if (o.fields.containsKey(k)) o.fields[k] else defaultValue(fr.type)) else UnknownVal(fr.type), fr.type)
+                fieldSet(frame, r[0], when {
+                    o is DvmObject && o.fieldsOpaque -> UnknownVal(fr.type)
+                    o is DvmObject -> if (o.fields.containsKey(k)) o.fields[k] else defaultValue(fr.type)
+                    else -> UnknownVal(fr.type)
+                }, fr.type)
             }
             Opcode.IPUT -> {
                 val fr = insn.ref as FieldRef; val o = frame.get(r[1])
@@ -571,11 +575,15 @@ class Interpreter(private val vm: Vm) {
             !hasReceiver -> resolveVirtual(ref.declClass, ref.shortId)
             else -> vm.source.method(ref.declClass, ref.shortId)
         }
-        if (target == null && vm.nativeBridge != null && vm.source.isNative(ref.declClass, ref.shortId)) {
+        val nativeUnexecuted = target == null && vm.source.isNative(ref.declClass, ref.shortId)
+        if (nativeUnexecuted && vm.nativeBridge != null) {
             val sig = "(${ref.argTypes.joinToString("")})${ref.returnType}"
             val nr = vm.nativeBridge.call(ref.declClass.removePrefix("L").removeSuffix(";"), ref.name, sig, args, recv)
             if (nr !== NotHandled) {
-                frame.result = try { bothAfters(ref, recv, args, nr) } catch (t: DvmThrowable) { return routeThrow(method, insn.offset, t, frame) }
+                val out = try { bothAfters(ref, recv, args, nr) } catch (t: DvmThrowable) { return routeThrow(method, insn.offset, t, frame) }
+                // the bridge contract: an UnknownVal means it could not perform the call
+                if (nr is UnknownVal && out is UnknownVal) markUnknownEffects(recv, args)
+                frame.result = out
                 frame.resultType = ref.returnType; return Next(pc + 1)
             }
         }
@@ -591,7 +599,12 @@ class Interpreter(private val vm: Vm) {
             vm.diagnose(Diagnostic.Kind.MISSING_STUB, ref, "no stub")
             UnknownVal(ref.returnType)
         }
-        frame.result = try { bothAfters(ref, recv, args, result) } catch (t: DvmThrowable) { return routeThrow(method, insn.offset, t, frame) }
+        val out = try { bothAfters(ref, recv, args, result) } catch (t: DvmThrowable) { return routeThrow(method, insn.offset, t, frame) }
+        // A native that no bridge (or no stub) could execute never ran; its receiver and
+        // arguments may have any effect. Host calls that ran, hook results (an after-hook that
+        // supplied a value) and known bodies are not marked this way.
+        if (nativeUnexecuted && out is UnknownVal) markUnknownEffects(recv, args)
+        frame.result = out
         frame.resultType = ref.returnType
         return Next(pc + 1)
     }
@@ -889,7 +902,7 @@ class Interpreter(private val vm: Vm) {
         }
         val a = args.getOrNull(0) ?: return null
         val ix = args.getOrNull(1)
-        if (a.unk() || ix.unk()) {
+        if (a.unk() || ix.unk() || vm.arrayElementsUnknown(a)) {
             val t = TYPED_GETTERS[name] ?: if (name == "get") OBJECT else return null
             return UnknownVal(t) to t
         }
@@ -929,9 +942,17 @@ class Interpreter(private val vm: Vm) {
 
     private fun construct(owner: String, params: List<String>, args: List<Any?>): Any? {
         vm.ensureClinit(owner)
-        if (vm.source.classInfo(owner) == null) return vm.hostExec.construct(owner, MethodRef(owner, "<init>", params, "V"), args)
+        if (vm.source.classInfo(owner) == null) {
+            val r = vm.hostExec.construct(owner, MethodRef(owner, "<init>", params, "V"), args)
+            // a constructor that did not run may have changed any argument it can reach
+            if (r is UnknownVal) markUnknownEffects(null, args)
+            return r
+        }
         val cands = vm.source.methodsByName(owner, "<init>")
-        val init = cands.firstOrNull { it.ref.argTypes == params } ?: cands.firstOrNull { it.ref.argTypes.size == args.size } ?: return UnknownVal(owner)
+        val init = cands.firstOrNull { it.ref.argTypes == params } ?: cands.firstOrNull { it.ref.argTypes.size == args.size } ?: run {
+            markUnknownEffects(null, args)
+            return UnknownVal(owner)
+        }
         val obj = DvmObject(owner)
         vm.call(init, args, obj)
         return obj
@@ -948,6 +969,7 @@ class Interpreter(private val vm: Vm) {
             return if (statics.containsKey(fr.key)) statics[fr.key] else defaultValue(fr.type)
         }
         val obj = target as? DvmObject ?: return UnknownVal(fr.type)
+        if (obj.fieldsOpaque) return UnknownVal(fr.type)
         return if (obj.fields.containsKey(fr.key)) obj.fields[fr.key] else defaultValue(fr.type)
     }
 
@@ -1131,7 +1153,10 @@ class Interpreter(private val vm: Vm) {
             null -> emptyList()
             // a marked non-array in the varargs slot (a real boxed value, incl. a marked
             // Integer 0) is not the null encoding; the pre-E13 behaviour returns Unknown (E14)
-            else -> return UnknownVal(OBJECT)
+            else -> {
+                markUnknownEffects(target, emptyList())
+                return UnknownVal(OBJECT)
+            }
         }
         // The reflective dismantle runs the target's own hook chain: the exact-signature and
         // name hooks the direct instructions get. Without this a Method.invoke of any hooked
@@ -1185,7 +1210,63 @@ class Interpreter(private val vm: Vm) {
             }
             return vm.hostExec.invokeResolved(m, target, argList, classDesc(m.returnType))
         }
+        // Nothing resolved this handle: the call never ran, so the receiver and arguments may
+        // have any effect. Do not assume they are unchanged.
+        markUnknownEffects(target, argList)
         return UnknownVal(OBJECT)
+    }
+
+    /**
+     * Mark what a call with unknown effects could have mutated: the instance fields of
+     * [receiver] and of every [DvmObject] in [args], and every element of each array argument
+     * (and of [receiver] when it is an array). One level deep: objects reachable through those
+     * fields or elements are not marked. Only calls the engine could not run use this; host
+     * calls that ran, hook/stub results and calls with a known body keep their effects.
+     */
+    internal fun markUnknownEffects(receiver: Any?, args: List<Any?>): Boolean {
+        var marked = markUnknownTarget(receiver)
+        for (a in args) if (markUnknownTarget(a)) marked = true
+        return marked
+    }
+
+    private fun markUnknownTarget(v: Any?): Boolean = when (v) {
+        is DvmObject -> markUnknownFields(v)
+        // primitive arrays cannot hold an UnknownVal and a typed object array can reject one,
+        // so every array kind keeps its elements and is tainted in the VM instead
+        is IntArray, is LongArray, is ByteArray, is CharArray, is ShortArray, is BooleanArray,
+        is FloatArray, is DoubleArray, is Array<*> -> vm.markArrayElementsUnknown(v)
+        else -> false
+    }
+
+    private fun markUnknownFields(o: DvmObject): Boolean {
+        if (o.fieldsOpaque) return false
+        // Enumerate the declared instance fields so a field the native would have written but
+        // the emulated code never touched reads Unknown too.
+        val declared = LinkedHashMap<String, String>()
+        var cur: String? = o.type
+        val seen = HashSet<String>()
+        while (cur != null && seen.add(cur)) {
+            val info = vm.source.classInfo(cur)
+            if (info == null) {
+                // the source cannot enumerate this class's fields; keep every read Unknown
+                o.fieldsOpaque = true
+                return true
+            }
+            for (f in info.fields) if (!f.isStatic) declared[f.ref.key] = f.ref.type
+            cur = info.superType?.takeUnless { it == "Ljava/lang/Object;" }
+        }
+        // Existing values outside the source's declarations (extension-set fields, hidden classes)
+        for ((k, value) in o.fields) if (k !in declared) {
+            declared[k] = valueType(value) ?: "Ljava/lang/Object;"
+        }
+        var changed = false
+        for ((k, t) in declared) {
+            if (o.fields[k] !is UnknownVal) {
+                o.fields[k] = UnknownVal(t)
+                changed = true
+            }
+        }
+        return changed
     }
 
     private fun methodOwner(h: DvmMethodHandle): String = h.dexMethod?.declClass ?: h.hostMethod?.let { classDesc(it.declaringClass) } ?: h.symbol!!.declClass

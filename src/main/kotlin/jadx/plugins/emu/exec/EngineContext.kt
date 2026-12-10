@@ -169,6 +169,7 @@ class EngineContext(
         WideHigh -> v
         is DvmObject -> (seen[v] as? DvmObject) ?: DvmObject(v.type).also { c ->
             seen[v] = c
+            c.fieldsOpaque = v.fieldsOpaque
             for ((k, fv) in v.fields) c.fields[k] = deepCopy(fv, seen)
         }
         is IntArray -> v.copyOf(); is LongArray -> v.copyOf(); is ByteArray -> v.copyOf()

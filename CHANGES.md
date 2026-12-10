@@ -1,5 +1,9 @@
 # Changes
 
+## 0.4.10
+
+A call the emulator cannot run no longer leaves its inputs looking unchanged. When a reflective `Method.invoke` handle resolves to nothing (the symbol-only handle a hidden class produces), when a constructor cannot run, or when a declared native is not executed by a bridge or stub, the receiver and every object or array argument are marked: each declared instance field of a `DvmObject` reads Unknown, and every element of an array reads Unknown. The mark is one level deep - objects reachable through a marked field or element are not followed - and it describes what the call may have changed, not what it returned. Host calls that ran, hook/stub results and calls with a known dex body are not marked. A caller that loops on a field the unexecuted call would have advanced now aborts at the branch on the Unknown instead of running to the step limit. `UnknownEffectsTest` pins the receiver, object-argument, array-argument, native, hook/stub, known-body and host-ran shapes. No API changes (`DvmObject.fieldsOpaque` is internal).
+
 ## 0.4.9
 
 A caller that wants Android's one-process behavior can keep a limit-aborted class initializer failed for the rest of a VM: set `Vm.failClinitOnLimit = true`, and a `<clinit>` that hits a step or depth limit stays failed instead of being retried, with its static fields reading as Unknown. The default remains 0.4.7's retry-on-next-call behavior. The unpacker's one-VM replay uses this. No API changes (an additive property and `ClinitState.FAILED`).

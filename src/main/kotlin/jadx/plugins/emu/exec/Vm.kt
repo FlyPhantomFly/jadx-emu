@@ -9,6 +9,8 @@ import jadx.plugins.emu.exec.runtime.DvmObject
 import jadx.plugins.emu.exec.runtime.DvmThrowable
 import jadx.plugins.emu.exec.runtime.UNKNOWN
 import jadx.plugins.emu.exec.runtime.UnknownVal
+import java.util.Collections
+import java.util.IdentityHashMap
 
 /**
  * Thrown to stop the current emulation run (limits exceeded, detached debugger, invalid pc).
@@ -87,6 +89,19 @@ class Vm(
     }
     private val clinitState = HashMap<String, ClinitState>()
     private val interp = Interpreter(this)
+
+    /**
+     * Arrays whose elements a call with unknown effects may have changed. Identity-keyed so an
+     * alias in another register or field sees the same mark; one level deep (nested arrays are
+     * not followed).
+     */
+    private val unknownElementArrays: MutableSet<Any> = Collections.newSetFromMap(IdentityHashMap())
+
+    /** Whether [a]'s elements were marked unknown by a call with unknown effects. */
+    internal fun arrayElementsUnknown(a: Any?): Boolean = a != null && unknownElementArrays.contains(a)
+
+    /** Mark every element of [a] as unknown; the length stays known. Returns true if it was new. */
+    internal fun markArrayElementsUnknown(a: Any): Boolean = unknownElementArrays.add(a)
     private var depth = 0
     private var active = 0
     private var deadline = 0L
@@ -214,6 +229,7 @@ class Vm(
      */
     fun getField(obj: DvmObject, name: String): Any? {
         val meta = findField(obj.type, name, static = false)
+        if (obj.fieldsOpaque) return UnknownVal(meta?.ref?.type)
         val key = meta?.ref?.key ?: obj.fields.keys.firstOrNull { it.endsWith(".$name") } ?: return UNKNOWN
         return if (obj.fields.containsKey(key)) obj.fields[key] else defaultValueOf(meta?.ref?.type ?: "")
     }

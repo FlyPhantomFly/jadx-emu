@@ -10,6 +10,13 @@ package jadx.plugins.emu.exec.runtime
  */
 class DvmObject(val type: String) {
     val fields = HashMap<String, Any?>()
+
+    /**
+     * Set when a call with unknown effects may have mutated instance fields of a class this VM's
+     * source cannot enumerate. Field reads then answer [UnknownVal] for the rest of the VM.
+     * The mark is one level deep: objects reachable through a field are not marked.
+     */
+    internal var fieldsOpaque: Boolean = false
 }
 
 /**
