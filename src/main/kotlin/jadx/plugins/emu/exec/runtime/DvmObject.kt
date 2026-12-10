@@ -31,4 +31,4 @@ class DvmThrowable(val type: String, message: String?, val obj: Any? = null) : R
 /**
  * Static-initializer state of a class inside a [jadx.plugins.emu.exec.Vm].
  */
-enum class ClinitState { RUNNING, DONE }
+enum class ClinitState { RUNNING, DONE, FAILED }

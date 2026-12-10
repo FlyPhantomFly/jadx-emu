@@ -71,6 +71,15 @@ class Vm(
     internal var curMethod: DexMethod? = null
     internal var curOffset = -1
 
+    /** Step and depth aborts seen by this VM; a limit-aborted clinit uses this to stay failed. */
+    internal var stepAborts = 0
+
+    /**
+     * When true, a `<clinit>` that aborts on a step or depth limit stays [ClinitState.FAILED] for
+     * this VM instead of being removed for a retry. Its static fields read as Unknown.
+     */
+    var failClinitOnLimit: Boolean = false
+
     internal fun diagnose(kind: Diagnostic.Kind, ref: MethodRef, detail: String) {
         if (diagnostics.isEmpty()) return
         val d = Diagnostic(kind, ref, curMethod, curOffset, detail)
@@ -131,6 +140,7 @@ class Vm(
      */
     fun call(method: DexMethod, args: List<Any?>, receiver: Any?): Any? {
         if (depth >= limits.maxDepth) {
+            stepAborts++
             diagnose(Diagnostic.Kind.ABORTED, method.ref, "depth limit")
             return UnknownVal(method.ref.returnType)
         }
@@ -140,6 +150,7 @@ class Vm(
         try {
             return interp.run(method, args, receiver)
         } catch (e: VmAbort) {
+            if (e.message == "step limit") stepAborts++
             diagnose(Diagnostic.Kind.ABORTED, method.ref, e.message ?: "aborted")
             return UnknownVal(method.ref.returnType)
         } finally {
@@ -279,10 +290,13 @@ class Vm(
             if (clinit != null) {
                 // call() reports a limit abort as an Unknown result (it does not throw); an
                 // unfinished initializer is not DONE, so a later call retries instead of
-                // reading a half-initialized class as finished (E2).
+                // reading a half-initialized class as finished (E2). With failClinitOnLimit,
+                // a deterministic step/depth abort is kept FAILED for the rest of this VM.
+                val abortsBefore = stepAborts
                 val r = call(clinit, emptyList(), null)
                 if (r is UnknownVal) {
-                    clinitState.remove(desc)
+                    if (failClinitOnLimit && stepAborts > abortsBefore) markClinitAborted(desc)
+                    else clinitState.remove(desc)
                     return
                 }
             }
@@ -297,6 +311,18 @@ class Vm(
 
     /** Whether [desc]'s initializer finished in this VM (E2: aborted runs remove the state). */
     internal fun clinitFinished(desc: String): Boolean = clinitState[desc] == ClinitState.DONE
+
+    /**
+     * Mark [desc]'s initializer failed for the rest of this VM. It is not run again and every
+     * declared static field reads as Unknown; used after a limit abort when the caller wants the
+     * one-process behavior instead of the engine's default retry.
+     */
+    fun markClinitAborted(desc: String) {
+        val info = source.classInfo(desc) ?: return
+        clinitState[desc] = ClinitState.FAILED
+        val statics = staticsOf(desc)
+        for (f in info.fields) if (f.isStatic) statics[f.ref.key] = UnknownVal(f.ref.type)
+    }
 
     /**
      * Whether the [ExecLimits.maxMillis] deadline of the current run has passed.

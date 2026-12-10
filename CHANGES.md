@@ -1,5 +1,9 @@
 # Changes
 
+## 0.4.9
+
+A caller that wants Android's one-process behavior can keep a limit-aborted class initializer failed for the rest of a VM: set `Vm.failClinitOnLimit = true`, and a `<clinit>` that hits a step or depth limit stays failed instead of being retried, with its static fields reading as Unknown. The default remains 0.4.7's retry-on-next-call behavior. The unpacker's one-VM replay uses this. No API changes (an additive property and `ClinitState.FAILED`).
+
 ## 0.4.8
 
 The bundled framework values cover two more API 33 queries, so code that branches on them no longer reads an Unknown and spins. `KeyEvent.getMaxKeyCode()` returns `304` (`LAST_KEYCODE` / `KEYCODE_DEMO_APP_4`) and `ViewConfiguration.getScrollFriction()` returns `0.015f` (`SCROLL_FRICTION`). No API changes.
