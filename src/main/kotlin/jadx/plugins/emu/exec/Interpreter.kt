@@ -224,7 +224,13 @@ class Interpreter(private val vm: Vm) {
             Opcode.CONST_WIDE -> frame.setWide(r[0], insn.literal)
             Opcode.CONST_STRING -> { frame.set(r[0], (insn.ref as StringRef).value); frame.markRef(r[0]) }
             Opcode.CONST_CLASS -> { frame.set(r[0], DvmClass((insn.ref as TypeRef).desc)); frame.markRef(r[0]) }
-            Opcode.MOVE, Opcode.MOVE_OBJECT -> { frame.set(r[0], frame.get(r[1])); if (frame.isRef(r[1])) frame.markRef(r[0]) }
+            Opcode.MOVE, Opcode.MOVE_OBJECT -> {
+                // E3d: read the value and the provenance BEFORE the write (set() clears the bit,
+                // so a self-move lost it and an Integer that really is one read as unknown)
+                val v = frame.get(r[1]); val wasRef = frame.isRef(r[1])
+                frame.set(r[0], v)
+                if (wasRef) frame.markRef(r[0])
+            }
             Opcode.MOVE_WIDE -> frame.setWide(r[0], frame.get(r[1]))
             Opcode.MOVE_RESULT -> {
                 val t = frame.resultType
@@ -378,7 +384,8 @@ class Interpreter(private val vm: Vm) {
             Opcode.SPUT -> {
                 val fr = insn.ref as FieldRef; vm.ensureClinit(fr.declClass)
                 val decl = declarerOf(fr, statics = true)   // E11
-                if (vm.source.classInfo(decl) != null) vm.staticsOf(decl)["$decl.${fr.name}"] = retype(frame.get(r[0]), fr.type)
+                val stored = if (fr.type.startsWith("L") || fr.type.startsWith("[")) refOrNull(frame, r[0]) else frame.get(r[0])   // E3a
+                if (vm.source.classInfo(decl) != null) vm.staticsOf(decl)["$decl.${fr.name}"] = retype(stored, fr.type)
             }
 
             Opcode.FILLED_NEW_ARRAY, Opcode.FILLED_NEW_ARRAY_RANGE -> {
@@ -420,10 +427,14 @@ class Interpreter(private val vm: Vm) {
         return res
     }
 
-    private fun applyResultReg(insn: DalvikInsn, frame: Frame) {
+    internal fun applyResultReg(insn: DalvikInsn, frame: Frame) {
         val t = frame.resultType ?: return
         if (t == "V") return
-        if (t == "J" || t == "D") frame.setWide(insn.resultReg, frame.result) else frame.set(insn.resultReg, retype(frame.result, t))
+        if (t == "J" || t == "D") frame.setWide(insn.resultReg, frame.result) else {
+            frame.set(insn.resultReg, retype(frame.result, t))
+            // E3f: a fused result is a reference-producing write, exactly like MOVE_RESULT
+            if (t.startsWith("L") || t.startsWith("[")) frame.markRef(insn.resultReg)
+        }
         frame.result = null; frame.resultType = null
     }
 
@@ -451,7 +462,20 @@ class Interpreter(private val vm: Vm) {
             Opcode.INVOKE_SUPER, Opcode.INVOKE_SUPER_RANGE -> {
                 val ref = insn.ref as MethodRef
                 if (resolver != null) {
-                    val (res, rt) = resolver.resolve(insn, frame)
+                    // the abstract path must see the same receiver the concrete path does: an
+                    // unmarked Integer 0 receiver is the null encoding (E3b's abstract half)
+                    val view = frame.copy()
+                    val hasRecv = insn.opcode != Opcode.INVOKE_STATIC && insn.opcode != Opcode.INVOKE_STATIC_RANGE
+                    if (hasRecv && r.isNotEmpty()) {
+                        val v = view.get(r[0])
+                        if (v is Int && v == 0 && !view.isRef(r[0])) view.set(r[0], null)
+                    }
+                    val (res, rt) = resolver.resolve(insn, view)
+                    // the view is only for the null-encoding receiver; a resolver that replaced
+                    // an UninitHost placeholder (an abstract <init>) wrote it into the view, so
+                    // adopt the registers back before the result is published (E3e regression:
+                    // string-sites' straightNewAndIntern fold saw UninitHost and lost the site)
+                    frame.copyFrom(view)
                     frame.result = res; frame.resultType = rt
                 } else {
                     frame.result = UnknownVal(ref.returnType); frame.resultType = ref.returnType
@@ -486,7 +510,10 @@ class Interpreter(private val vm: Vm) {
             }
             Opcode.SPUT -> {
                 val fr = insn.ref as FieldRef
-                if (heap != null && vm.source.classInfo(fr.declClass) != null) heap.sput(fr.declClass, fr.key, retype(frame.get(r[0]), fr.type)) else dataTransfer(insn, frame)
+                if (heap != null && vm.source.classInfo(fr.declClass) != null) {
+                    val stored = if (fr.type.startsWith("L") || fr.type.startsWith("[")) refOrNull(frame, r[0]) else frame.get(r[0])
+                    heap.sput(fr.declClass, fr.key, retype(stored, fr.type))
+                } else dataTransfer(insn, frame)
                 fallResult(method, pc)
             }
             else -> {
@@ -645,7 +672,10 @@ class Interpreter(private val vm: Vm) {
         val recv = if (hasReceiver) frame.get(regs[i++]) else null
         val args = ArrayList<Any?>(ref.argTypes.size)
         for (t in ref.argTypes) {
-            args.add(frame.get(regs[i]))
+            // E3b/E3c: an unmarked Integer 0 in a reference parameter is the null encoding -
+            // read it as null here, before bindParams marks the parameter slot (which made the
+            // literal a real Integer) and before a host call marshals it
+            args.add(if (t.startsWith("L") || t.startsWith("[")) refOrNull(frame, regs[i]) else frame.get(regs[i]))
             i += if (t == "J" || t == "D") 2 else 1
         }
         return recv to args

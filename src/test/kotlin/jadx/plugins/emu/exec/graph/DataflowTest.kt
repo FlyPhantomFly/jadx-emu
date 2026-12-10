@@ -70,6 +70,14 @@ class DataflowTest {
             const/4 v0, 1
             sput v0, LT;->counter:I
             return-void
+        """) + staticMethod("straightBuild()Ljava/lang/String;", 2, """
+            new-instance v0, Ljava/lang/StringBuilder;
+            invoke-direct {v0}, Ljava/lang/StringBuilder;-><init>()V
+            const-string v1, "ki"
+            invoke-virtual {v0, v1}, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
+            invoke-virtual {v0}, Ljava/lang/StringBuilder;->toString()Ljava/lang/String;
+            move-result-object v0
+            return-object v0
         """) + staticMethod("loopBuilt(Z)Ljava/lang/String;", 5, """
             new-instance v0, Ljava/lang/StringBuilder;
             invoke-direct {v0}, Ljava/lang/StringBuilder;-><init>()V
@@ -128,6 +136,16 @@ class DataflowTest {
         val vm = TestDex.context(source).newVm()
         assertEquals("inllm", TestDex.call(vm, source, c, "dec(Ljava/lang/String;I)Ljava/lang/String;", "jmoon", 3))
         assertEquals("inllm", TestDex.call(vm, source, c, "sameOnBothPaths(Z)Ljava/lang/String;", true))
+    }
+
+    @Test
+    fun abstractConstructorReplacesTheNewInstancePlaceholder() {
+        // E3e regression: the abstract invoke hands the resolver a view of the frame, so the
+        // UninitHost -> constructed-object replacement must be carried back; without it the
+        // analysis kept the placeholder and every later call on it was Unknown.
+        val res = Dataflow(TestDex.context(source).newVm())
+            .analyze(TestDex.method(source, c, "straightBuild()Ljava/lang/String;"), emptyList())
+        assertEquals("ki", res.returnValue)
     }
 
     @Test

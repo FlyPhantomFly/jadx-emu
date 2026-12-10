@@ -54,6 +54,33 @@ class Frame(size: Int) {
     }
 
     /**
+     * Snapshot this frame: register values, reference provenance, result and pending exception.
+     * Consumers that fork a step (abstract analyses) must use this instead of a fresh [Frame],
+     * which would lose the provenance bits (E3e).
+     */
+    fun copy(): Frame = Frame(regs.size).also { c ->
+        System.arraycopy(regs, 0, c.regs, 0, regs.size)
+        c.ref.or(ref)
+        c.result = result
+        c.resultType = resultType
+        c.pendingException = pendingException
+    }
+
+    /**
+     * Adopt the register state of [other]. A caller that had to hand a modified view of this
+     * frame to a consumer (an abstract resolver that may replace an `UninitHost` placeholder)
+     * uses this to keep the consumer's register writes.
+     */
+    fun copyFrom(other: Frame) {
+        System.arraycopy(other.regs, 0, regs, 0, regs.size)
+        ref.clear()
+        ref.or(other.ref)
+        result = other.result
+        resultType = other.resultType
+        pendingException = other.pendingException
+    }
+
+    /**
      * Replace every register holding exactly [old] (by identity) with [new].
      * Used when an [jadx.plugins.emu.exec.runtime.UninitHost] placeholder becomes a real object.
      */

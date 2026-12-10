@@ -1,5 +1,9 @@
 # Changes
 
+## 0.4.11
+
+The null encoding is complete. sput-object now stores the encoding as null, call and host-call arguments read an unmarked Integer 0 as null, a self-move keeps the provenance, a forked frame carries it through Frame.copy(), and a fused result register marks reference results. The abstract resolver sees the same null-encoding receiver through that forked frame, and its register replacements (an abstract `<init>` replacing the `UninitHost` placeholder) are adopted back into the caller's frame. No API changes.
+
 ## 0.4.10
 
 A call the emulator cannot run no longer leaves its inputs looking unchanged. When a reflective `Method.invoke` handle resolves to nothing (the symbol-only handle a hidden class produces), when a constructor cannot run, or when a declared native is not executed by a bridge or stub, the receiver and every object or array argument are marked: each declared instance field of a `DvmObject` reads Unknown, and every element of an array reads Unknown. The mark is one level deep - objects reachable through a marked field or element are not followed - and it describes what the call may have changed, not what it returned. Host calls that ran, hook/stub results and calls with a known dex body are not marked. A caller that loops on a field the unexecuted call would have advanced now aborts at the branch on the Unknown instead of running to the step limit. `UnknownEffectsTest` pins the receiver, object-argument, array-argument, native, hook/stub, known-body and host-ran shapes. No API changes (`DvmObject.fieldsOpaque` is internal).
