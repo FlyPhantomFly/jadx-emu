@@ -156,8 +156,8 @@ class Interpreter(private val vm: Vm) {
             Opcode.IF_GE -> return branch(method, insn, pc, decided(method, insn, pc, "r${r[0]},r${r[1]}") { ci2(frame.get(r[0])) >= ci2(frame.get(r[1])) })
             Opcode.IF_GT -> return branch(method, insn, pc, decided(method, insn, pc, "r${r[0]},r${r[1]}") { ci2(frame.get(r[0])) > ci2(frame.get(r[1])) })
             Opcode.IF_LE -> return branch(method, insn, pc, decided(method, insn, pc, "r${r[0]},r${r[1]}") { ci2(frame.get(r[0])) <= ci2(frame.get(r[1])) })
-            Opcode.IF_EQZ -> return branch(method, insn, pc, decided(method, insn, pc, "r${r[0]}") { isZero(refOrNullForBranch(frame, r[0])) })
-            Opcode.IF_NEZ -> return branch(method, insn, pc, decided(method, insn, pc, "r${r[0]}") { !isZero(refOrNullForBranch(frame, r[0])) })
+            Opcode.IF_EQZ -> return branch(method, insn, pc, decided(method, insn, pc, "r${r[0]}") { zeroOrNull(frame, r[0]) })
+            Opcode.IF_NEZ -> return branch(method, insn, pc, decided(method, insn, pc, "r${r[0]}") { !zeroOrNull(frame, r[0]) })
             Opcode.IF_LTZ -> return branch(method, insn, pc, decided(method, insn, pc, "r${r[0]}") { ci2(frame.get(r[0])) < 0 })
             Opcode.IF_GEZ -> return branch(method, insn, pc, decided(method, insn, pc, "r${r[0]}") { ci2(frame.get(r[0])) >= 0 })
             Opcode.IF_GTZ -> return branch(method, insn, pc, decided(method, insn, pc, "r${r[0]}") { ci2(frame.get(r[0])) > 0 })
@@ -450,8 +450,8 @@ class Interpreter(private val vm: Vm) {
             Opcode.IF_GE -> absBranch(method, insn, pc, relAbs(frame.get(r[0]), frame.get(r[1])) { a, b -> a >= b })
             Opcode.IF_GT -> absBranch(method, insn, pc, relAbs(frame.get(r[0]), frame.get(r[1])) { a, b -> a > b })
             Opcode.IF_LE -> absBranch(method, insn, pc, relAbs(frame.get(r[0]), frame.get(r[1])) { a, b -> a <= b })
-            Opcode.IF_EQZ -> absBranch(method, insn, pc, zAbs(frame.get(r[0])))
-            Opcode.IF_NEZ -> absBranch(method, insn, pc, zAbs(frame.get(r[0]))?.not())
+            Opcode.IF_EQZ -> absBranch(method, insn, pc, zAbs(frame, r[0]))
+            Opcode.IF_NEZ -> absBranch(method, insn, pc, zAbs(frame, r[0])?.not())
             Opcode.IF_LTZ -> absBranch(method, insn, pc, relZAbs(frame.get(r[0])) { it < 0 })
             Opcode.IF_GEZ -> absBranch(method, insn, pc, relZAbs(frame.get(r[0])) { it >= 0 })
             Opcode.IF_GTZ -> absBranch(method, insn, pc, relZAbs(frame.get(r[0])) { it > 0 })
@@ -549,7 +549,7 @@ class Interpreter(private val vm: Vm) {
     }
 
     private fun eqAbs(a: Any?, b: Any?): Boolean? = if (a.unk() || b.unk()) null else eq(a, b)
-    private fun zAbs(v: Any?): Boolean? = if (v.unk()) null else isZero(v)
+    private fun zAbs(frame: Frame, r: Int): Boolean? = if (frame.get(r).unk()) null else zeroOrNull(frame, r)
     private fun relAbs(a: Any?, b: Any?, op: (Int, Int) -> Boolean): Boolean? = if (a.unk() || b.unk()) null else op(ci(a), ci(b))
     private fun relZAbs(v: Any?, op: (Int) -> Boolean): Boolean? = if (v.unk()) null else op(ci(v))
 
@@ -1603,6 +1603,18 @@ class Interpreter(private val vm: Vm) {
      * reference registers (against null). Only the literal-zero null encoding is unified
      * here — a non-zero unmarked Integer is an int comparison and keeps its value.
      */
+    /**
+     * The test of `if-eqz`/`if-nez`. A register marked as a reference compares against null, as ART does: a boxed
+     * Integer 0 there is an object, not the null encoding. Any other register compares against zero, with the
+     * unmarked literal zero standing for null (see [refOrNullForBranch]).
+     */
+    private fun zeroOrNull(frame: Frame, r: Int): Boolean {
+        if (!frame.isRef(r)) return isZero(refOrNullForBranch(frame, r))
+        val v = frame.get(r)
+        if (v.unk()) throw VmAbort("unknown branch")
+        return v == null
+    }
+
     private fun refOrNullForBranch(frame: Frame, r: Int): Any? {
         val v = frame.get(r)
         return if (v is java.lang.Integer && v == 0 && !frame.isRef(r)) null else v

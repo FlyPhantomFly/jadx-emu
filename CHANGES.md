@@ -1,5 +1,9 @@
 # Changes
 
+## 0.4.18
+
+`if-eqz` and `if-nez` on a register marked as a reference compare against null, as ART does. A boxed Integer 0 returned by a call or loaded with `aget-object` is an object, and the branch now takes the non-null side; before, it was read as the number zero, the same as the null encoding. The abstract step decides the same way. Only the unmarked literal zero still stands for null. `MarkedReferenceBranchTest` pins both paths. No API changes.
+
 ## 0.4.17
 
 Split-dex loading follows Android. `classes.dex`, `classes2.dex` and so on load in numeric order, and the first definition of a class wins, with one WARN naming the ignored duplicate; before, zip order applied, the last duplicate won and `classes10.dex` could come before `classes2.dex`. A method that fails to decode is logged at WARN once per class instead of at DEBUG, and the temporary dex files, which are deleted after loading, no longer also register a delete-on-exit entry. `SplitDexOrderTest` pins the duplicate and the numeric order.
