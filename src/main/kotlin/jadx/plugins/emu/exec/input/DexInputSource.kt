@@ -119,7 +119,14 @@ class DexInputSource private constructor(
             signaturesOnly: Boolean,
         ) {
             val type = cd.type
+            // Android loads classes.dex, classes2.dex, ... in numeric order and the FIRST
+            // definition wins; a later duplicate must not overwrite it.
+            if (classes.containsKey(type)) {
+                LOG.warn("jadx-emu: duplicate class {} ignored; Android loads classes.dex..classesN.dex in numeric order and the first definition wins", type)
+                return
+            }
             val staticInits = HashMap<String, Any?>()
+            val warned = HashSet<String>()   // one WARN per class for decode failures
             val fields = ArrayList<jadx.plugins.emu.exec.FieldMeta>()
             val methods = ArrayList<DexMethod>()
             cd.visitFieldsAndMethods(
@@ -139,7 +146,9 @@ class DexInputSource private constructor(
                         byShortId[type to ref.shortId] = m
                     } else {
                         val m = runCatching { decodeMethod(type, md) }
-                            .onFailure { LOG.debug("skipping method of {}: {}", type, it.toString()) }
+                            .onFailure { e ->
+                                if (warned.add(type)) LOG.warn("jadx-emu: skipping a method of {} that failed to decode: {}", type, e.toString())
+                            }
                             .getOrNull()
                         if (m != null) { methods += m; byShortId[type to m.ref.shortId] = m }
                         else if ((md.accessFlags and ACC_NATIVE) != 0) {
@@ -237,8 +246,10 @@ class DexInputSource private constructor(
             if (!isZip(input)) return listOf(input.toPath()) to {}
             val temp = ArrayList<File>()
             ZipFile(input).use { zip ->
-                zip.entries().asSequence().filter { DEX_NAME.matches(it.name) }.forEach { e ->
-                    val f = File.createTempFile("jdex-", ".dex").apply { deleteOnExit() }
+                zip.entries().asSequence().filter { DEX_NAME.matches(it.name) }
+                    .sortedBy { dexIndex(it.name) }
+                    .forEach { e ->
+                    val f = File.createTempFile("jdex-", ".dex")
                     zip.getInputStream(e).use { i -> f.outputStream().use { o -> i.copyTo(o) } }
                     temp += f
                 }
@@ -247,6 +258,10 @@ class DexInputSource private constructor(
         }
 
         private fun isZip(f: File): Boolean = runCatching { ZipFile(f).use { } }.isSuccess
+
+        /** `classes.dex` = 1, `classes2.dex` = 2, ... (numeric, not lexicographic, order). */
+        private fun dexIndex(name: String): Int =
+            if (name == "classes.dex") 1 else name.removePrefix("classes").removeSuffix(".dex").toIntOrNull() ?: Int.MAX_VALUE
 
         private fun fieldConst(classType: String, fd: IFieldData): Pair<String, Any?>? {
             if ((fd.accessFlags and ACC_STATIC) == 0) return null
