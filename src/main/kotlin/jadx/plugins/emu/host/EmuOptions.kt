@@ -51,10 +51,24 @@ internal class EmuOptions : BasePluginOptionsBuilder() {
             restrictRandom = restrictRandom, restrictTime = restrictTime, restrictEnv = restrictEnv,
         )
 
-    private fun parsePolicy(opt: String, text: String): SignatureSet =
-        runCatching { HostBoundary.parse(text) }
-            .onFailure { LOG.warn("jadx-emu: ignoring {}: {}", opt, it.message) }
-            .getOrDefault(SignatureSet.EMPTY)
+    /**
+     * Parse the user policy line by line: one malformed line must not drop every valid
+     * entry. The bad line is logged and skipped; the rest survive.
+     */
+    internal fun parsePolicy(opt: String, text: String): SignatureSet {
+        if (text.isBlank()) return SignatureSet.EMPTY
+        val sets = ArrayList<SignatureSet>()
+        for (raw in text.lineSequence()) {
+            val line = raw.trim()
+            if (line.isEmpty() || line.startsWith("#")) continue
+            try {
+                sets += HostBoundary.parse(line)
+            } catch (t: Throwable) {
+                LOG.warn("jadx-emu: ignoring malformed {} line '{}': {}", opt, line, t.message)
+            }
+        }
+        return SignatureSet.union(sets)
+    }
 
     fun hooks(): Hooks = Hooks(AndroidEnv(sdk, release, model, manufacturer, brand, device, product, fingerprint, caller.ifBlank { null }))
 

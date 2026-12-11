@@ -1,5 +1,9 @@
 # Changes
 
+## 0.4.15
+
+The user policy is parsed line by line. A malformed line is logged at WARN and skipped, and the valid entries are kept; before, one bad line dropped the whole user list. An `@includeBundled` line still pulls in the bundled policy. `PolicyParseTest` pins both.
+
 ## 0.4.14
 
 Repeated diagnostics are deduplicated per kind and member. Before, the key was the member alone, so a few DEBUG events at a member hid a later WARN-level host denial at the same member. Repeats of one kind still show for the first few call sites. `LogSinkDedupTest` pins it.
