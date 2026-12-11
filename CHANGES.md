@@ -26,7 +26,7 @@ A class initializer that cannot finish is no longer started over on every static
 
 ## 0.4.11
 
-The null encoding is complete. sput-object now stores the encoding as null, call and host-call arguments read an unmarked Integer 0 as null, a self-move keeps the provenance, a forked frame carries it through Frame.copy(), and a fused result register marks reference results. The abstract resolver sees the same null-encoding receiver through that forked frame, and its register replacements (an abstract `<init>` replacing the `UninitHost` placeholder) are adopted back into the caller's frame. No API changes.
+The null encoding is complete. sput-object now stores the encoding as null, call and host-call arguments read an unmarked Integer 0 as null, a self-move keeps the provenance, a forked frame carries it through Frame.copy(), and a fused result register marks reference results. The abstract resolver sees the same null-encoding receiver through that forked frame, and its register replacements (an abstract `<init>` replacing the `UninitHost` placeholder) are adopted back into the caller's frame. No API changes. On FaceTec 10.0.30 with unpacker 2.3.2 the two gated runs have identical recovery and counters: the load phase is ~5 s, the sweep 26-27 s, and jadx's decompilation after the sweep 51-89 s depending on machine load (no single wall is quoted for that reason).
 
 ## 0.4.10
 
