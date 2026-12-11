@@ -73,12 +73,14 @@ class Vm(
     internal var curMethod: DexMethod? = null
     internal var curOffset = -1
 
-    /** Step and depth aborts seen by this VM; a limit-aborted clinit uses this to stay failed. */
-    internal var stepAborts = 0
+    /** Aborts (any [VmAbort], and the depth limit) seen by this VM; an aborted clinit uses this to stay failed. */
+    internal var aborts = 0
 
     /**
-     * When true, a `<clinit>` that aborts on a step or depth limit stays [ClinitState.FAILED] for
-     * this VM instead of being removed for a retry. Its static fields read as Unknown.
+     * When true, a `<clinit>` that aborts (a step, depth or time limit, an unknown branch, or any
+     * other [VmAbort]) stays [ClinitState.FAILED] for this VM instead of being removed for a retry.
+     * Its static fields read as Unknown. This is the one-process behavior: ART runs an initializer
+     * at most once, and a retry in the same VM repeats the same work and reaches the same abort.
      */
     var failClinitOnLimit: Boolean = false
 
@@ -155,7 +157,7 @@ class Vm(
      */
     fun call(method: DexMethod, args: List<Any?>, receiver: Any?): Any? {
         if (depth >= limits.maxDepth) {
-            stepAborts++
+            aborts++
             diagnose(Diagnostic.Kind.ABORTED, method.ref, "depth limit")
             return UnknownVal(method.ref.returnType)
         }
@@ -165,7 +167,7 @@ class Vm(
         try {
             return interp.run(method, args, receiver)
         } catch (e: VmAbort) {
-            if (e.message == "step limit") stepAborts++
+            aborts++
             diagnose(Diagnostic.Kind.ABORTED, method.ref, e.message ?: "aborted")
             return UnknownVal(method.ref.returnType)
         } finally {
@@ -295,7 +297,7 @@ class Vm(
         clinitState[desc] = ClinitState.RUNNING
         try {
             info.superType?.let { ensureClinit(it) }
-            val snap = ctx?.clinitStaticsFor(desc, limits)
+            val snap = ctx?.clinitStaticsFor(desc, limits, failClinitOnLimit)
             if (snap != null) {
                 staticsOf(desc).putAll(snap)
                 clinitState[desc] = ClinitState.DONE
@@ -307,11 +309,11 @@ class Vm(
                 // call() reports a limit abort as an Unknown result (it does not throw); an
                 // unfinished initializer is not DONE, so a later call retries instead of
                 // reading a half-initialized class as finished (E2). With failClinitOnLimit,
-                // a deterministic step/depth abort is kept FAILED for the rest of this VM.
-                val abortsBefore = stepAborts
+                // an aborted initializer is kept FAILED for the rest of this VM.
+                val abortsBefore = aborts
                 val r = call(clinit, emptyList(), null)
                 if (r is UnknownVal) {
-                    if (failClinitOnLimit && stepAborts > abortsBefore) markClinitAborted(desc)
+                    if (failClinitOnLimit && aborts > abortsBefore) markClinitAborted(desc)
                     else clinitState.remove(desc)
                     return
                 }

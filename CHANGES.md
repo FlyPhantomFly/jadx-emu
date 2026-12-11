@@ -1,5 +1,9 @@
 # Changes
 
+## 0.4.12
+
+A class initializer that cannot finish is no longer started over on every static access. With `Vm.failClinitOnLimit` set (the one-process mode), any abort of a `<clinit>` now keeps the class FAILED for that VM, with its statics reading as Unknown: an unknown branch or switch, a time limit and every other abort, not only the step and depth limits. A retry in the same VM repeats the same work and reaches the same abort; ART runs an initializer at most once per process. The statics snapshot VM now takes the calling VM's flag, so a dependency that cannot finish stays failed there too. Without the flag the E2 retry is unchanged. `VmClinitFailureTest` pins the unknown-branch case, its default retry, the snapshot path and the dependency inside a snapshot VM. No API changes.
+
 ## 0.4.11
 
 The null encoding is complete. sput-object now stores the encoding as null, call and host-call arguments read an unmarked Integer 0 as null, a self-move keeps the provenance, a forked frame carries it through Frame.copy(), and a fused result register marks reference results. The abstract resolver sees the same null-encoding receiver through that forked frame, and its register replacements (an abstract `<init>` replacing the `UninitHost` placeholder) are adopted back into the caller's frame. No API changes.

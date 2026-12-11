@@ -35,6 +35,57 @@ class VmClinitFailureTest {
             return-void
         .end method
         """),
+        // An initializer that aborts on an unknown branch (not a step or depth limit): its condition
+        // comes from a class the source does not have. It counts its runs through a host call.
+        cls("LU;", """
+        .field public static a:I
+        .method static constructor <clinit>()V
+            .registers 2
+            invoke-static {}, Ljava/lang/System;->nanoTime()J
+            const/4 v0, 1
+            sput v0, LU;->a:I
+            invoke-static {}, Lcom/absent/Nope;->x()I
+            move-result v0
+            if-eqz v0, :done
+            const/4 v0, 2
+            sput v0, LU;->a:I
+            :done
+            return-void
+        .end method
+        """),
+        // Initializers that read the failing class U's static several times: the snapshot VM that
+        // computes their statics initializes U on the first read.
+        cls("LV5;", """
+        .field public static b:I
+        .method static constructor <clinit>()V
+            .registers 2
+            sget v0, LU;->a:I
+            sget v0, LU;->a:I
+            sget v0, LU;->a:I
+            sget v0, LU;->a:I
+            sget v0, LU;->a:I
+            sput v0, LV5;->b:I
+            return-void
+        .end method
+        """),
+        cls("LV10;", """
+        .field public static b:I
+        .method static constructor <clinit>()V
+            .registers 2
+            sget v0, LU;->a:I
+            sget v0, LU;->a:I
+            sget v0, LU;->a:I
+            sget v0, LU;->a:I
+            sget v0, LU;->a:I
+            sget v0, LU;->a:I
+            sget v0, LU;->a:I
+            sget v0, LU;->a:I
+            sget v0, LU;->a:I
+            sget v0, LU;->a:I
+            sput v0, LV10;->b:I
+            return-void
+        .end method
+        """),
         cls("LSpin;", staticMethod("spin()I", 2, """
             const/4 v0, 0
             :loop
@@ -83,6 +134,72 @@ class VmClinitFailureTest {
         vm.getStatic("LC;->a")
         vm.getStatic("LC;->a")
         assertEquals(2, runs.get(), "the default E2 behavior retries")
+    }
+
+    @Test
+    fun unknownBranchAbortedClinitStaysFailedAndIsNotReplayed() {
+        val runs = AtomicInteger()
+        val hook = object : ExecHook {
+            override fun onEnter(method: jadx.plugins.emu.exec.model.DexMethod, frame: Frame) {
+                if (method.ref.name == "<clinit>") runs.incrementAndGet()
+            }
+            override fun onStep(method: jadx.plugins.emu.exec.model.DexMethod, insn: jadx.plugins.emu.exec.model.DalvikInsn, frame: Frame, pc: Int) {}
+        }
+        val vm = vm(ExecLimits(maxSteps = 10_000, maxMillis = 5_000L, maxDepth = 8), hook)
+        vm.failClinitOnLimit = true
+
+        assertInstanceOf(UnknownVal::class.java, vm.getStatic("LU;->a"))
+        vm.getStatic("LU;->a")
+        vm.getStatic("LU;->a")
+        assertEquals(1, runs.get(), "an initializer that could not finish runs once per VM, as on ART")
+    }
+
+    @Test
+    fun withoutTheFlagAnUnknownBranchAbortRetriesAsBefore() {
+        val runs = AtomicInteger()
+        val hook = object : ExecHook {
+            override fun onEnter(method: jadx.plugins.emu.exec.model.DexMethod, frame: Frame) {
+                if (method.ref.name == "<clinit>") runs.incrementAndGet()
+            }
+            override fun onStep(method: jadx.plugins.emu.exec.model.DexMethod, insn: jadx.plugins.emu.exec.model.DalvikInsn, frame: Frame, pc: Int) {}
+        }
+        val vm = vm(ExecLimits(maxSteps = 10_000, maxMillis = 5_000L, maxDepth = 8), hook)
+        vm.getStatic("LU;->a")
+        vm.getStatic("LU;->a")
+        assertEquals(2, runs.get(), "the default E2 behavior retries")
+    }
+
+    @Test
+    fun withSnapshotsTheFailedClinitDoesNotRebuildASnapshotVmPerAccess() {
+        // The sweep's shape: a VM with an EngineContext tries a statics snapshot (a fresh VM) before
+        // running the initializer itself. Count every run, snapshot VMs included, via the shared hooks.
+        val hooks = Hooks()
+        val runs = AtomicInteger()
+        hooks.hook("Ljava/lang/System;->nanoTime") { runs.incrementAndGet() }
+        val limits = ExecLimits(maxSteps = 10_000, maxMillis = 5_000L, maxDepth = 8)
+        val vm = EngineContext(source, limits, HostBoundary(), hooks).newVm(limits, androidEnvUnknown = false)
+        vm.failClinitOnLimit = true
+        vm.getStatic("LU;->a")
+        val once = runs.get()
+        repeat(5) { vm.getStatic("LU;->a") }
+        assertEquals(once, runs.get(), "later reads neither replay the initializer nor rebuild a snapshot VM")
+    }
+
+    @Test
+    fun theSnapshotVmKeepsAFailedDependencyFailedToo() {
+        // The snapshot VM is part of the same run: with the flag, a dependency that cannot finish is
+        // initialized once there as well, so the work does not grow with the number of reads.
+        fun unknownRuns(desc: String): Int {
+            val hooks = Hooks()
+            val runs = AtomicInteger()
+            hooks.hook("Ljava/lang/System;->nanoTime") { runs.incrementAndGet() }
+            val limits = ExecLimits(maxSteps = 10_000, maxMillis = 5_000L, maxDepth = 8)
+            val vm = EngineContext(source, limits, HostBoundary(), hooks).newVm(limits, androidEnvUnknown = false)
+            vm.failClinitOnLimit = true
+            vm.getStatic("$desc->b")
+            return runs.get()
+        }
+        assertEquals(unknownRuns("LV5;"), unknownRuns("LV10;"), "U's initializer runs per read in the snapshot VM")
     }
 
     @Test

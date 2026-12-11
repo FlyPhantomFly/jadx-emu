@@ -77,15 +77,23 @@ class EngineContext(
      * The initializer is emulated once and cached. Returns null if the class is unknown, if its
      * initializer touched other classes' static state, or if a value cannot be copied.
      */
+    fun clinitStaticsFor(desc: String, limits: ExecLimits = this.limits): HashMap<String, Any?>? =
+        clinitStaticsFor(desc, limits, failClinitOnLimit = false)
+
+    /**
+     * As [clinitStaticsFor]; the snapshot VM takes the calling VM's [Vm.failClinitOnLimit], since it
+     * is part of the same run: a dependency whose initializer cannot finish stays failed there too
+     * instead of starting over on every read.
+     */
     @Synchronized
-    fun clinitStaticsFor(desc: String, limits: ExecLimits = this.limits): HashMap<String, Any?>? {
+    internal fun clinitStaticsFor(desc: String, limits: ExecLimits, failClinitOnLimit: Boolean): HashMap<String, Any?>? {
         if (source.classInfo(desc) == null) return null
         if (!snapshots.containsKey(desc)) {
             // E2: only a FINISHED initializer is cacheable. A limit-aborted (or throwing) clinit
             // leaves partial statics; caching them would serve the partial state to every later
             // VM. Leave the cache empty so a later VM (with its own limits) retries.
             snapshots[desc] = try {
-                computeSnapshot(desc, limits)
+                computeSnapshot(desc, limits, failClinitOnLimit)
             } catch (aborted: SnapshotAborted) {
                 return null
             }
@@ -98,7 +106,7 @@ class EngineContext(
     /** Signals that the initializer did not finish, so its statics must not be cached. */
     private class SnapshotAborted : RuntimeException()
 
-    private fun computeSnapshot(desc: String, limits: ExecLimits): HashMap<String, Any?>? {
+    private fun computeSnapshot(desc: String, limits: ExecLimits, failClinitOnLimit: Boolean): HashMap<String, Any?>? {
         val allowed = superChain(desc)
         var foreignWrite = false
         val hook = object : ExecHook {
@@ -111,6 +119,7 @@ class EngineContext(
         // the snapshot VM shares the CALLING VM's limits: a clinit that aborts here would otherwise be
         // cached as a partial (or empty) statics snapshot and poison every later read of the class
         val vm = Vm(source, host, limits, hook = hook, ctx = null, hooks = hooks, diagnostics = diagnostics)
+        vm.failClinitOnLimit = failClinitOnLimit
         fun fail(reason: String): Nothing {
             // surface the failure (the bare cache hid it) and refuse to cache the partial state
             source.method(desc, "<clinit>()V")?.let { clinit ->
