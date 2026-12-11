@@ -60,6 +60,7 @@ class PreciseTrace(private val vm: Vm) {
         val insns = method.insns
         val handlerEdges = handlerEdgesOf(method)
         val visited = HashSet<String>()
+        ids.clear()
         val takenTargets = HashMap<Int, MutableSet<Int>>()
         val visitedOffsets = HashSet<Int>()
         val wl = ArrayDeque<St>()
@@ -120,6 +121,9 @@ class PreciseTrace(private val vm: Vm) {
         is Double -> "d${v.toRawBits()}"
         is String -> "s$v"
         WideHigh -> "W"
-        else -> "o" + System.identityHashCode(v)
+        else -> "o" + ids.getOrPut(v) { ids.size }
     }
+
+    /** Distinct ids for the objects of one trace (identity hash codes can collide and merge different states). */
+    private val ids = java.util.IdentityHashMap<Any, Int>()
 }

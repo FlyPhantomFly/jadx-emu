@@ -1,5 +1,9 @@
 # Changes
 
+## 0.4.21
+
+Each graph analysis is self-contained. `Dataflow` has one time budget per analysis, nested callee runs included (before, each nested run started a new full `maxMillis`), and makes fresh objects at allocation sites instead of reusing the previous analysis's. `PreciseTrace` keys objects by an id unique within the trace instead of the identity hash code, which can collide and merge different states. `GraphAnalysisStateTest`.
+
 ## 0.4.20
 
 The abstract analyses keep reference marks. `Dataflow` and `PreciseTrace` carried register values from state to state but dropped the marks, so a boxed Integer 0 from a call read as null at the next `if-eqz`, `sput-object` or call, unlike the concrete interpreter. A merge of a boxed Integer 0 with the null encoding is now Unknown instead of zero. `GraphRefMarksTest`.

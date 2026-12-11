@@ -94,6 +94,7 @@ class Dataflow(private val vm: Vm) {
     private val resolver = CallResolver { insn, frame -> resolveCall(insn, frame) }
 
     private val siteObjects = HashMap<String, DvmObject>()
+    private var deadline = Long.MAX_VALUE
     private var heapVersion = 0
     private var complete = true
     private val edges = HashMap<Int, List<Int>>()
@@ -140,6 +141,9 @@ class Dataflow(private val vm: Vm) {
         complete = true
         edges.clear()
         summaryCache.clear()
+        siteObjects.clear()
+        // one time budget for the whole analysis, nested callee runs included
+        deadline = if (vm.limits.maxMillis <= 0) Long.MAX_VALUE else System.nanoTime() + vm.limits.maxMillis * 1_000_000
         val (ret, inS, outS) = run(method, entry(method, args), recordEdges = true)
         return DataflowResult(method, inS, outS, ret, complete, edges.toMap())
     }
@@ -154,7 +158,6 @@ class Dataflow(private val vm: Vm) {
 
         var ret: Any? = NoReturn
         val cap = (n + 4) * (method.registersCount + 4) * 8 + 1024
-        val deadline = if (vm.limits.maxMillis <= 0) Long.MAX_VALUE else System.nanoTime() + vm.limits.maxMillis * 1_000_000
         val scratch = Frame(method.registersCount)
         val wl = IntMinHeap(n)
         val inWl = BooleanArray(n)
