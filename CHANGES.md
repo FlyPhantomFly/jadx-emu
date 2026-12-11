@@ -1,5 +1,9 @@
 # Changes
 
+## 0.4.16
+
+A class glob in a policy treats every regex metacharacter as a literal, not only `.` and `$`. A `|` no longer acts as alternation, and an unbalanced `(` no longer stops the parser with an exception. `GlobEscapeTest` pins both.
+
 ## 0.4.15
 
 The user policy is parsed line by line. A malformed line is logged at WARN and skipped, and the valid entries are kept; before, one bad line dropped the whole user list. An `@includeBundled` line still pulls in the bundled policy. `PolicyParseTest` pins both.

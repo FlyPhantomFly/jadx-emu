@@ -172,8 +172,8 @@ class SignatureSet private constructor(
                     when {
                         c == '*' && i + 1 < glob.length && glob[i + 1] == '*' -> { sb.append(".*"); i++ }
                         c == '*' -> sb.append("[^.]*")
-                        c == '.' -> sb.append("\\.")
-                        c == '$' -> sb.append("\\$")
+                        // every other regex metacharacter is a literal in a glob
+                        c in "\\^$.|?+()[]{}" -> { sb.append('\\'); sb.append(c) }
                         else -> sb.append(c)
                     }
                     i++
