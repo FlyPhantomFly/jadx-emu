@@ -59,9 +59,12 @@ class HostExec(
         if (!argsUsable(args)) return unknown(Kind.HOST_UNKNOWN_INPUT, ref, type, UNKNOWN_ARGS)
         val ctor = runCatching { hostClass(type).getDeclaredConstructor(*paramClasses(ref.argTypes)) }
             .getOrElse { return notFound(ref, type) }
+        // app code reaches a host constructor only when it is public, or protected through a subclass's super call
+        if (!Modifier.isPublic(ctor.modifiers) && !Modifier.isProtected(ctor.modifiers))
+            return unknown(Kind.HOST_NOT_FOUND, ref, type, "constructor not accessible from app code")
         policy.denial(ctor)?.let { return denied(ref, type, it) }
         return runCatching {
-            ctor.isAccessible = true
+            ctor.isAccessible = true   // a protected constructor
             ctor.newInstance(*marshalArgs(ref.argTypes, args))
         }.getOrElse { threw(ref, type, it) }
     }

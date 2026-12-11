@@ -1,5 +1,9 @@
 # Changes
 
+## 0.4.24
+
+A host constructor runs only when app code could reach it: public, or protected through a subclass's `super` call. A private or package-private one is refused by that rule (`HOST_NOT_FOUND`) instead of depending on whether the host JVM blocks `setAccessible`. `HostCtorAccessTest`.
+
 ## 0.4.23
 
 The debug controller runs one method at a time: `EmuController.start` throws `IllegalStateException` while the previous run's thread is alive (paused, running or detached) instead of resetting the shared state under it and starting a second thread. `ControllerRestartTest`.
