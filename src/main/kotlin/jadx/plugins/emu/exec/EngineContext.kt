@@ -71,6 +71,22 @@ class EngineContext(
 
     private val snapshots = HashMap<String, HashMap<String, Any?>?>()
 
+    /** Initializers that could not finish in a VM of this context (see [Vm.failClinitOnLimit]). */
+    private val failedClinits = HashSet<String>()
+
+    /**
+     * Forget every initializer marked failed in this context. A run that keeps one context across
+     * runs calls this at its start; a new context starts with none.
+     */
+    @Synchronized
+    fun resetClinitFailures() { failedClinits.clear() }
+
+    @Synchronized
+    internal fun clinitFailed(desc: String): Boolean = desc in failedClinits
+
+    @Synchronized
+    internal fun recordClinitFailure(desc: String) { failedClinits += desc }
+
     /**
      * Static field values of [desc] after its initializer has run, as a fresh deep copy.
      *
@@ -120,6 +136,8 @@ class EngineContext(
         // cached as a partial (or empty) statics snapshot and poison every later read of the class
         val vm = Vm(source, host, limits, hook = hook, ctx = null, hooks = hooks, diagnostics = diagnostics)
         vm.failClinitOnLimit = failClinitOnLimit
+        // the snapshot VM belongs to the same run: it shares the failed marks of this context
+        vm.clinitFailures = this
         fun fail(reason: String): Nothing {
             // surface the failure (the bare cache hid it) and refuse to cache the partial state
             source.method(desc, "<clinit>()V")?.let { clinit ->

@@ -202,6 +202,58 @@ class VmClinitFailureTest {
         assertEquals(unknownRuns("LV5;"), unknownRuns("LV10;"), "U's initializer runs per read in the snapshot VM")
     }
 
+    private fun countingContext(): Pair<EngineContext, AtomicInteger> {
+        val hooks = Hooks()
+        val runs = AtomicInteger()
+        hooks.hook("Ljava/lang/System;->nanoTime") { runs.incrementAndGet() }
+        val limits = ExecLimits(maxSteps = 10_000, maxMillis = 5_000L, maxDepth = 8)
+        return EngineContext(source, limits, HostBoundary(), hooks) to runs
+    }
+
+    private fun EngineContext.runVm(): Vm = newVm(limits, androidEnvUnknown = false).also { it.failClinitOnLimit = true }
+
+    @Test
+    fun aFailedInitializerRunsOnceAcrossTheSnapshotAndTheCallingVm() {
+        // The snapshot VM is the first VM to run U's initializer; when it fails there, the calling VM
+        // of the same run takes the failure instead of running the initializer a second time.
+        val (ctx, runs) = countingContext()
+        val vm = ctx.runVm()
+        assertInstanceOf(UnknownVal::class.java, vm.getStatic("LU;->a"))
+        assertEquals(1, runs.get(), "one run per process, as on ART")
+    }
+
+    @Test
+    fun aFailedInitializerIsNotRerunInAnotherVmOfTheSameRun() {
+        val (ctx, runs) = countingContext()
+        ctx.runVm().getStatic("LU;->a")
+        val first = runs.get()
+        val vm2 = ctx.runVm()
+        assertInstanceOf(UnknownVal::class.java, vm2.getStatic("LU;->a"), "the statics of a failed class read as Unknown")
+        assertEquals(first, runs.get(), "VM 2 of the same run does not rerun it")
+    }
+
+    @Test
+    fun aNewRunRerunsAFailedInitializer() {
+        val (ctx, runs) = countingContext()
+        ctx.runVm().getStatic("LU;->a")
+        val first = runs.get()
+        ctx.resetClinitFailures()
+        ctx.runVm().getStatic("LU;->a")
+        assertEquals(2 * first, runs.get(), "after the reset at the start of a run, it runs again")
+        val (other, otherRuns) = countingContext()
+        other.runVm().getStatic("LU;->a")
+        assertEquals(first, otherRuns.get(), "a new context starts with no failures")
+    }
+
+    @Test
+    fun withoutTheFlagNoFailureIsShared() {
+        val (ctx, runs) = countingContext()
+        ctx.newVm(ctx.limits, androidEnvUnknown = false).getStatic("LU;->a")
+        val first = runs.get()
+        ctx.newVm(ctx.limits, androidEnvUnknown = false).getStatic("LU;->a")
+        assertEquals(2 * first, runs.get(), "the default retry is unchanged")
+    }
+
     @Test
     fun eachInvokeGetsItsOwnStepBudget() {
         val vm = vm(ExecLimits(maxSteps = 300, maxMillis = 5_000L, maxDepth = 8))

@@ -81,6 +81,9 @@ class Vm(
      * other [VmAbort]) stays [ClinitState.FAILED] for this VM instead of being removed for a retry.
      * Its static fields read as Unknown. This is the one-process behavior: ART runs an initializer
      * at most once, and a retry in the same VM repeats the same work and reaches the same abort.
+     * The failure is shared by every VM of the same [EngineContext], statics snapshot VMs included,
+     * so a class that failed in one of them is not run again in another during the same run
+     * ([EngineContext.resetClinitFailures] starts a new run on a reused context).
      */
     var failClinitOnLimit: Boolean = false
 
@@ -294,6 +297,7 @@ class Vm(
     fun ensureClinit(desc: String) {
         if (clinitState[desc] != null) return
         val info = source.classInfo(desc) ?: return
+        if (failedInThisRun(desc)) { markClinitAborted(desc); return }
         clinitState[desc] = ClinitState.RUNNING
         try {
             info.superType?.let { ensureClinit(it) }
@@ -303,6 +307,8 @@ class Vm(
                 clinitState[desc] = ClinitState.DONE
                 return
             }
+            // the snapshot VM may have just failed it: one run per process, so take that failure
+            if (failedInThisRun(desc)) { markClinitAborted(desc); return }
             if (info.staticInits.isNotEmpty()) staticsOf(desc).putAll(info.staticInits)
             val clinit = source.method(desc, "<clinit>()V")
             if (clinit != null) {
@@ -313,8 +319,10 @@ class Vm(
                 val abortsBefore = aborts
                 val r = call(clinit, emptyList(), null)
                 if (r is UnknownVal) {
-                    if (failClinitOnLimit && aborts > abortsBefore) markClinitAborted(desc)
-                    else clinitState.remove(desc)
+                    if (failClinitOnLimit && aborts > abortsBefore) {
+                        markClinitAborted(desc)
+                        clinitFailures?.recordClinitFailure(desc)
+                    } else clinitState.remove(desc)
                     return
                 }
             }
@@ -326,6 +334,14 @@ class Vm(
             throw t
         }
     }
+
+    /**
+     * The context whose failed initializers this VM shares: its own [ctx], or, for a statics snapshot
+     * VM, the context that built it. Only used with [failClinitOnLimit].
+     */
+    internal var clinitFailures: EngineContext? = ctx
+
+    private fun failedInThisRun(desc: String): Boolean = failClinitOnLimit && clinitFailures?.clinitFailed(desc) == true
 
     /** Whether [desc]'s initializer finished in this VM (E2: aborted runs remove the state). */
     internal fun clinitFinished(desc: String): Boolean = clinitState[desc] == ClinitState.DONE

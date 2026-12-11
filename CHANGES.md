@@ -1,5 +1,9 @@
 # Changes
 
+## 0.4.13
+
+A class initializer that could not finish runs once per run, not once per VM. With `Vm.failClinitOnLimit` set, the failure is shared by every VM of the same `EngineContext`, statics snapshot VMs included: a class that failed in a snapshot VM is not run again by the VM that asked for the snapshot, nor by another snapshot VM that needs it as a dependency, and its statics read as Unknown there too. Before, each fresh VM started the initializer over, so a failing loader initializer ran two or three times per run. A new context starts with no failures, and `EngineContext.resetClinitFailures()` clears them when one context is reused across runs. Without the flag nothing changes. `VmClinitFailureTest` pins one run across the snapshot and the calling VM, no rerun in a second VM of the same run, a rerun after a reset or in a new context, and the unchanged default.
+
 ## 0.4.12
 
 A class initializer that cannot finish is no longer started over on every static access. With `Vm.failClinitOnLimit` set (the one-process mode), any abort of a `<clinit>` now keeps the class FAILED for that VM, with its statics reading as Unknown: an unknown branch or switch, a time limit and every other abort, not only the step and depth limits. A retry in the same VM repeats the same work and reaches the same abort; ART runs an initializer at most once per process. The statics snapshot VM now takes the calling VM's flag, so a dependency that cannot finish stays failed there too. Without the flag the E2 retry is unchanged. `VmClinitFailureTest` pins the unknown-branch case, its default retry, the snapshot path and the dependency inside a snapshot VM. No API changes.
