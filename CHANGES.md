@@ -1,5 +1,9 @@
 # Changes
 
+## 0.4.20
+
+The abstract analyses keep reference marks. `Dataflow` and `PreciseTrace` carried register values from state to state but dropped the marks, so a boxed Integer 0 from a call read as null at the next `if-eqz`, `sput-object` or call, unlike the concrete interpreter. A merge of a boxed Integer 0 with the null encoding is now Unknown instead of zero. `GraphRefMarksTest`.
+
 ## 0.4.19
 
 A reference-consuming instruction reads an unmarked boxed Integer as null only when it is zero. The verifier lets no other int stand in a reference slot, so a nonzero unmarked Integer is a real object whose producer did not mark it; before, any unmarked Integer was read as null. `RefOrNullZeroOnlyTest`.

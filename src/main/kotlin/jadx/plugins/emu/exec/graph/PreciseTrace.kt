@@ -49,7 +49,7 @@ class PreciseTrace(private val vm: Vm) {
 
     private val resolver = hostOnlyResolver(vm, interp)
 
-    private class St(val pc: Int, val regs: Array<Any?>, val result: Any?, val resultType: String?)
+    private class St(val pc: Int, val regs: Array<Any?>, val result: Any?, val resultType: String?, val ref: java.util.BitSet = java.util.BitSet())
 
     /**
      * Explore all paths through [method] starting with unknown parameters.
@@ -71,12 +71,13 @@ class PreciseTrace(private val vm: Vm) {
         while (wl.isNotEmpty()) {
             if (steps++ > cap || vm.deadlineExceeded()) { complete = false; break }
             val st = wl.removeFirst()
-            if (!visited.add(keyOf(st.pc, st.regs, st.result, st.resultType))) continue
+            if (!visited.add(keyOf(st.pc, st.regs, st.result, st.resultType, st.ref))) continue
             val off = insns[st.pc].offset
             visitedOffsets.add(off)
 
             val frame = Frame(st.regs.size)
             System.arraycopy(st.regs, 0, frame.regs, 0, st.regs.size)
+            frame.ref.or(st.ref)
             frame.result = st.result
             frame.resultType = st.resultType
             val res = try { interp.absStep(method, insns[st.pc], frame, st.pc, resolver, heap) }
@@ -88,21 +89,21 @@ class PreciseTrace(private val vm: Vm) {
             }
             for (succOff in res.successors) {
                 val si = method.offsetToIndex[succOff] ?: continue
-                wl.add(St(si, frame.regs.copyOf(), frame.result, frame.resultType))
+                wl.add(St(si, frame.regs.copyOf(), frame.result, frame.resultType, frame.ref.clone() as java.util.BitSet))
             }
             handlerEdges[st.pc]?.forEach { hOff ->
                 val hi = method.offsetToIndex[hOff] ?: return@forEach
-                wl.add(St(hi, st.regs.copyOf(), st.result, st.resultType))
+                wl.add(St(hi, st.regs.copyOf(), st.result, st.resultType, st.ref))
             }
         }
         return TraceFacts(complete, takenTargets, visitedOffsets)
     }
 
-    private fun keyOf(pc: Int, regs: Array<Any?>, result: Any?, resultType: String?): String {
+    private fun keyOf(pc: Int, regs: Array<Any?>, result: Any?, resultType: String?, ref: java.util.BitSet): String {
         val sb = StringBuilder()
         sb.append(pc).append('|')
         for (v in regs) sb.append(canon(v)).append(',')
-        sb.append('|').append(canon(result)).append('|').append(resultType)
+        sb.append('|').append(canon(result)).append('|').append(resultType).append('|').append(ref)
         return sb.toString()
     }
 

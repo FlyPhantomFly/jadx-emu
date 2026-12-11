@@ -17,7 +17,7 @@ import jadx.plugins.emu.exec.runtime.UnknownVal
 import jadx.plugins.emu.exec.runtime.WideHigh
 import jadx.api.plugins.input.insns.Opcode
 
-internal class State(val regs: Array<Any?>, val result: Any?, val resultType: String?)
+internal class State(val regs: Array<Any?>, val result: Any?, val resultType: String?, val ref: java.util.BitSet = java.util.BitSet())
 
 private object NoReturn
 
@@ -305,29 +305,37 @@ class Dataflow(private val vm: Vm) {
 
     private fun loadScratch(frame: Frame, s: State) {
         System.arraycopy(s.regs, 0, frame.regs, 0, s.regs.size)
+        frame.ref.clear()
+        frame.ref.or(s.ref)
         frame.result = s.result
         frame.resultType = s.resultType
         frame.pendingException = null
     }
 
-    private fun snapshot(frame: Frame) = State(frame.regs.copyOf(), frame.result, frame.resultType)
+    private fun snapshot(frame: Frame) = State(frame.regs.copyOf(), frame.result, frame.resultType, frame.ref.clone() as java.util.BitSet)
 
     private fun frameEqualsState(frame: Frame, s: State): Boolean {
         if (frame.regs.size != s.regs.size) return false
         for (i in frame.regs.indices) if (!slotEqual(frame.regs[i], s.regs[i])) return false
+        if (frame.ref != s.ref) return false
         return slotEqual(frame.result, s.result) && frame.resultType == s.resultType
     }
 
     private fun joinStatesOrSame(cur: State, inc: State): State {
         var regs: Array<Any?>? = null
+        val ref = cur.ref.clone() as java.util.BitSet
         for (i in cur.regs.indices) {
-            val j = joinSlot(cur.regs[i], inc.regs.getOrNull(i))
-            if (!slotEqual(j, cur.regs[i])) (regs ?: cur.regs.copyOf().also { regs = it })[i] = j
+            val c = cur.regs[i]; val x = inc.regs.getOrNull(i)
+            val marksDiffer = cur.ref.get(i) != inc.ref.get(i)
+            // a marked boxed Integer and an unmarked zero (null) are different values even when they compare equal
+            val j = if (marksDiffer && (c is Int || x is Int)) UnknownVal(commonType(typeOf(c), typeOf(x))) else joinSlot(c, x)
+            if (marksDiffer) ref.set(i)
+            if (!slotEqual(j, c)) (regs ?: cur.regs.copyOf().also { regs = it })[i] = j
         }
         val jr = joinSlot(cur.result, inc.result)
         val jt = if (cur.resultType == inc.resultType) cur.resultType else null
-        if (regs == null && slotEqual(jr, cur.result) && jt == cur.resultType) return cur
-        return State(regs ?: cur.regs.copyOf(), jr, jt)
+        if (regs == null && ref == cur.ref && slotEqual(jr, cur.result) && jt == cur.resultType) return cur
+        return State(regs ?: cur.regs.copyOf(), jr, jt, ref)
     }
 
     private fun joinSlot(x: Any?, y: Any?): Any? =
