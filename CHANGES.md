@@ -1,5 +1,9 @@
 # Changes
 
+## 0.4.23
+
+The debug controller runs one method at a time: `EmuController.start` throws `IllegalStateException` while the previous run's thread is alive (paused, running or detached) instead of resetting the shared state under it and starting a second thread. `ControllerRestartTest`.
+
 ## 0.4.22
 
 A layered source lists what it looks up. `method()` already took each method from the first layer that has it, so a patch layer could replace one method, but `methodsOf`, `methodsByName` and `isNative` took the whole class from the first layer that has the class, which hid the rest of a patched class from enumeration. They now merge the layers method by method too. `LayeredPatchTest`.

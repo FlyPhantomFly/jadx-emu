@@ -91,10 +91,14 @@ class EmuController : ExecHook {
      * @param pauseAtEntry stop at the first instruction of [method]
      * @param runTo if set, run until the instruction at this offset of [method] instead of pausing at entry
      * @throws IllegalArgumentException if [vm] does not use this controller as its hook
+     * @throws IllegalStateException if the previous run's thread is still alive (paused, running or detached)
      */
+    @Volatile private var worker: Thread? = null
+
     fun start(vm: Vm, method: DexMethod, args: List<Any?> = emptyList(), receiver: Any? = null, pauseAtEntry: Boolean = true, runTo: Int? = null) {
         require(vm.hook === this) { "vm must be constructed with this controller as its hook" }
         lock.withLock {
+            check(worker?.isAlive != true) { "a run is still in progress on this controller" }
             stack.clear()
             mode = Mode.RUN
             baseDepth = 0
@@ -103,15 +107,16 @@ class EmuController : ExecHook {
             entryTarget = if (pauseAtEntry && runTo == null) descriptor else null
             state = EmuState.RUNNING
             returnValue = null
+            // started under the lock, so a concurrent start sees it alive; its first hook call waits for the lock
+            worker = Thread({
+                val r = runCatching { vm.invoke(method, args, receiver) }.getOrNull()
+                lock.withLock {
+                    if (state != EmuState.DETACHED) { returnValue = r; state = EmuState.FINISHED }
+                    cond.signalAll()
+                }
+                onStop?.invoke()
+            }, "jdex-emu").apply { isDaemon = true; start() }
         }
-        Thread({
-            val r = runCatching { vm.invoke(method, args, receiver) }.getOrNull()
-            lock.withLock {
-                if (state != EmuState.DETACHED) { returnValue = r; state = EmuState.FINISHED }
-                cond.signalAll()
-            }
-            onStop?.invoke()
-        }, "jdex-emu").apply { isDaemon = true; start() }
     }
 
     override fun onEnter(method: DexMethod, frame: Frame) = lock.withLock { stack.addLast(EmuFrame(method, frame)) }
