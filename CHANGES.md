@@ -1,5 +1,9 @@
 # Changes
 
+## 0.4.19
+
+A reference-consuming instruction reads an unmarked boxed Integer as null only when it is zero. The verifier lets no other int stand in a reference slot, so a nonzero unmarked Integer is a real object whose producer did not mark it; before, any unmarked Integer was read as null. `RefOrNullZeroOnlyTest`.
+
 ## 0.4.18
 
 `if-eqz` and `if-nez` on a register marked as a reference compare against null, as ART does. A boxed Integer 0 returned by a call or loaded with `aget-object` is an object, and the branch now takes the non-null side; before, it was read as the number zero, the same as the null encoding. The abstract step decides the same way. Only the unmarked literal zero still stands for null. `MarkedReferenceBranchTest` pins both paths. No API changes.

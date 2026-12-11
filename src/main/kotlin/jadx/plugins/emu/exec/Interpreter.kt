@@ -1589,13 +1589,13 @@ class Interpreter(private val vm: Vm) {
     }
 
     /**
-     * The dalvik IntegerLit unification at reference-consuming ops: a boxed Integer in a
-     * slot NOT produced as a reference is the `const/4 0` null encoding — read it as null.
-     * Values produced as references (or real null) pass unchanged.
+     * The dalvik IntegerLit unification at reference-consuming ops: an unmarked Integer 0 is the `const/4 0` null
+     * encoding, read as null. The verifier lets no other int stand in a reference slot, so a nonzero unmarked Integer
+     * is a real boxed object whose producer did not mark it and passes unchanged, as do marked values and real null.
      */
     private fun refOrNull(frame: Frame, r: Int): Any? {
         val v = frame.get(r)
-        return if (v is java.lang.Integer && !frame.isRef(r)) null else v
+        return if (v is java.lang.Integer && v == 0 && !frame.isRef(r)) null else v
     }
 
     /**
