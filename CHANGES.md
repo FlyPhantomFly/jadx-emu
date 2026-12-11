@@ -1,5 +1,9 @@
 # Changes
 
+## 0.4.14
+
+Repeated diagnostics are deduplicated per kind and member. Before, the key was the member alone, so a few DEBUG events at a member hid a later WARN-level host denial at the same member. Repeats of one kind still show for the first few call sites. `LogSinkDedupTest` pins it.
+
 ## 0.4.13
 
 A class initializer that could not finish runs once per run, not once per VM. With `Vm.failClinitOnLimit` set, the failure is shared by every VM of the same `EngineContext`, statics snapshot VMs included: a class that failed in a snapshot VM is not run again by the VM that asked for the snapshot, nor by another snapshot VM that needs it as a dependency, and its statics read as Unknown there too. Before, each fresh VM started the initializer over, so a failing loader initializer ran two or three times per run. A new context starts with no failures, and `EngineContext.resetClinitFailures()` clears them when one context is reused across runs. Without the flag nothing changes. `VmClinitFailureTest` pins one run across the snapshot and the calling VM, no rerun in a second VM of the same run, a rerun after a reset or in a new context, and the unchanged default.

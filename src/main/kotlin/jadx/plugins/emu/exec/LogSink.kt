@@ -27,11 +27,19 @@ class LogSink : DiagnosticSink {
     private fun callee(d: Diagnostic): String = "${d.ref.declClass}->${d.ref.shortId}"
 
     private inline fun once(d: Diagnostic, log: () -> Unit) {
-        if (reported.add(callee(d))) { log(); return }
-        // repeat refusals are usually the same story, but keep the first few visible: later call sites
-        // and late successes would otherwise hide behind the dedup
-        val n = counts.merge(callee(d), 1, Int::plus) ?: 0
-        if (n <= 5) log()
+        if (shouldReport(d)) log()
+    }
+
+    /**
+     * Dedup keyed on KIND plus callee: six DEBUG events for a callee must not swallow a later
+     * WARN-level HOST_DENIED at the same member. Repeats of one kind stay visible for the first
+     * few call sites.
+     */
+    internal fun shouldReport(d: Diagnostic): Boolean {
+        val key = "${d.kind}:${callee(d)}"
+        if (reported.add(key)) return true
+        val n = counts.merge(key, 1, Int::plus) ?: 0
+        return n <= 5
     }
 
     private companion object {
