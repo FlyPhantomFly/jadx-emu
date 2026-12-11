@@ -11,7 +11,7 @@ plugins {
 }
 
 group = "io.github.flyphantomfly"
-version = "0.4.21"
+version = "0.4.22"
 
 repositories {
     mavenCentral()

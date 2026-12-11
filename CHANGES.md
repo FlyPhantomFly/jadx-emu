@@ -1,5 +1,9 @@
 # Changes
 
+## 0.4.22
+
+A layered source lists what it looks up. `method()` already took each method from the first layer that has it, so a patch layer could replace one method, but `methodsOf`, `methodsByName` and `isNative` took the whole class from the first layer that has the class, which hid the rest of a patched class from enumeration. They now merge the layers method by method too. `LayeredPatchTest`.
+
 ## 0.4.21
 
 Each graph analysis is self-contained. `Dataflow` has one time budget per analysis, nested callee runs included (before, each nested run started a new full `maxMillis`), and makes fresh objects at allocation sites instead of reusing the previous analysis's. `PreciseTrace` keys objects by an id unique within the trace instead of the identity hash code, which can collide and merge different states. `GraphAnalysisStateTest`.
