@@ -1,5 +1,9 @@
 # Changes
 
+## 0.4.26
+
+A store the interpreter cannot place, at an unknown index or of an unknown value into a primitive array, makes the array's elements unknown wherever the array is held. Before, only the registers of the current frame were replaced with Unknown, so a copy held in a field or another frame kept its old elements and later reads answered with them. The array and its length stay known. `ArrayAliasTest`.
+
 ## 0.4.25
 
 `aget`, `aput` and `array-length` on a null array throw `NullPointerException`, as ART does, and the app's handler runs. The null usually arrives as the `const/4 0` encoding, which is not an array, so before an element read or store gave Unknown and `array-length` went on without throwing. `NullArrayTest`.

@@ -189,6 +189,13 @@ class Interpreter(private val vm: Vm) {
                         return routeThrow(method, insn.offset, DvmThrowable("Ljava/lang/ArrayIndexOutOfBoundsException;", msg), frame)
                     }
                 }
+                // a store the interpreter cannot place (unknown index, or an unknown value in a primitive array) leaves
+                // the array's elements unknown for every alias, as the same object stays reachable from fields and
+                // other frames; the array itself and its length stay known
+                if (insn.opcode.name.startsWith("APUT") && a != null && !a.unk() && a.javaClass.isArray) {
+                    val v = if (insn.opcode == Opcode.APUT_OBJECT) refOrNull(frame, insn.regs[0]) else frame.get(insn.regs[0])
+                    if (ix.unk() || (v.unk() && a !is Array<*>)) { vm.markArrayElementsUnknown(a); return Next(pc + 1) }
+                }
                 dataTransfer(insn, frame); return Next(pc + 1)
             }
             Opcode.ARRAY_LENGTH -> {
