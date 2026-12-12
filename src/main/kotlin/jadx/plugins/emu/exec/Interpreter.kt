@@ -179,6 +179,8 @@ class Interpreter(private val vm: Vm) {
             Opcode.AGET_SHORT, Opcode.AGET_OBJECT, Opcode.AGET_WIDE,
             Opcode.APUT, Opcode.APUT_BOOLEAN, Opcode.APUT_BYTE, Opcode.APUT_BYTE_BOOLEAN, Opcode.APUT_CHAR,
             Opcode.APUT_SHORT, Opcode.APUT_OBJECT, Opcode.APUT_WIDE -> {
+                // the array operand is a reference slot: null, or the const/4 0 null encoding, throws as on ART
+                if (refOrNull(frame, insn.regs[1]) == null) return routeThrow(method, insn.offset, nullArray(insn), frame)
                 val a = frame.get(insn.regs[1]); val ix = frame.get(insn.regs[2])
                 if (a != null && !a.unk() && !ix.unk() && a.javaClass.isArray) {
                     val i = ci(ix); val len = java.lang.reflect.Array.getLength(a)
@@ -187,6 +189,10 @@ class Interpreter(private val vm: Vm) {
                         return routeThrow(method, insn.offset, DvmThrowable("Ljava/lang/ArrayIndexOutOfBoundsException;", msg), frame)
                     }
                 }
+                dataTransfer(insn, frame); return Next(pc + 1)
+            }
+            Opcode.ARRAY_LENGTH -> {
+                if (refOrNull(frame, r[1]) == null) return routeThrow(method, insn.offset, nullArray(insn), frame)
                 dataTransfer(insn, frame); return Next(pc + 1)
             }
             Opcode.INVOKE_STATIC, Opcode.INVOKE_STATIC_RANGE -> return invoke(method, insn, frame, pc, hasReceiver = false, virtual = false, superCall = false)
@@ -1387,6 +1393,16 @@ class Interpreter(private val vm: Vm) {
             else -> "L" + c.name.replace('.', '/') + ";"
         }
         else -> "Ljava/lang/Object;"
+    }
+
+    /** ART's message for an array instruction on null. */
+    private fun nullArray(insn: DalvikInsn): DvmThrowable {
+        val what = when {
+            insn.opcode == Opcode.ARRAY_LENGTH -> "get length of"
+            insn.opcode.name.startsWith("AGET") -> "read from"
+            else -> "write to"
+        }
+        return DvmThrowable("Ljava/lang/NullPointerException;", "Attempt to $what null array")
     }
 
     private fun routeThrow(method: DexMethod, offset: Int, t: DvmThrowable, frame: Frame): Step {

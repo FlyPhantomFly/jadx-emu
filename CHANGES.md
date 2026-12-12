@@ -1,5 +1,9 @@
 # Changes
 
+## 0.4.25
+
+`aget`, `aput` and `array-length` on a null array throw `NullPointerException`, as ART does, and the app's handler runs. The null usually arrives as the `const/4 0` encoding, which is not an array, so before an element read or store gave Unknown and `array-length` went on without throwing. `NullArrayTest`.
+
 ## 0.4.24
 
 A host constructor runs only when app code could reach it: public, or protected through a subclass's `super` call. A private or package-private one is refused by that rule (`HOST_NOT_FOUND`) instead of depending on whether the host JVM blocks `setAccessible`. `HostCtorAccessTest`.
