@@ -1070,6 +1070,9 @@ class Interpreter(private val vm: Vm) {
             // lookup and the app's catch takes it).
             val m = cands.firstOrNull { it.ref.argTypes == params && !it.ref.name.startsWith("<") }
             if (m != null) return DvmMethodHandle(m, null)
+            // a method declared without a body (native or abstract) is found too, as a symbol handle
+            vm.source.bodilessMethodsOf(cur).firstOrNull { it.name == name && it.argTypes == params && !it.name.startsWith("<") }
+                ?.let { return DvmMethodHandle(null, null, it) }
             if (declaredOnly) break
             cur = info.superType
         }
@@ -1099,6 +1102,10 @@ class Interpreter(private val vm: Vm) {
             for (m in vm.source.methodsOf(cur)) {
                 if (m.ref.name == "<init>" || m.ref.name == "<clinit>") continue
                 if ((declaredOnly || m.accessFlags and ACC_PUBLIC != 0) && seen.add(m.ref.shortId)) out.add(DvmMethodHandle(m, null))
+            }
+            for (ref in vm.source.bodilessMethodsOf(cur)) {
+                if (ref.name.startsWith("<")) continue
+                if (seen.add(ref.shortId)) out.add(DvmMethodHandle(null, null, ref))
             }
             if (declaredOnly) return out
             cur = info.superType
@@ -1190,6 +1197,24 @@ class Interpreter(private val vm: Vm) {
     /** E14: the outcome of a proven-or-unknown assignability walk. */
     private enum class Assignability { YES, NO, UNKNOWN }
 
+    /**
+     * Run a method found by reflection that has no body here. A native goes to the native bridge, as a direct call
+     * does; an abstract method runs the receiver's own override. Null means nothing could run it.
+     */
+    private fun invokeBodiless(ref: MethodRef, target: Any?, args: List<Any?>): Any? {
+        if (args.any { it is UnknownVal } || target is UnknownVal) return null
+        if (vm.source.isNative(ref.declClass, ref.shortId)) {
+            val bridge = vm.nativeBridge ?: return null
+            val sig = "(${ref.argTypes.joinToString("")})${ref.returnType}"
+            val r = bridge.call(ref.declClass.removePrefix("L").removeSuffix(";"), ref.name, sig, args, target)
+            if (r === NotHandled) return null
+            return retype(r, ref.returnType)
+        }
+        val type = (target as? DvmObject)?.type ?: return null
+        val impl = resolveVirtual(type, ref.shortId) ?: return null
+        return retype(vm.call(impl, args, target), ref.returnType)
+    }
+
     private fun invokeHandle(h: DvmMethodHandle, target: Any?, argArr: Any?): Any? {
         val argList = when (argArr) {
             is Array<*> -> argArr.toList()
@@ -1253,6 +1278,7 @@ class Interpreter(private val vm: Vm) {
             }
             return vm.hostExec.invokeResolved(m, target, argList, classDesc(m.returnType))
         }
+        h.symbol?.let { ref -> invokeBodiless(ref, target, argList)?.let { return it } }
         // Nothing resolved this handle: the call never ran, so the receiver and arguments may
         // have any effect. Do not assume they are unchanged.
         markUnknownEffects(target, argList)

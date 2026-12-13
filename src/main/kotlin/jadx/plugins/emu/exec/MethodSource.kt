@@ -1,6 +1,7 @@
 package jadx.plugins.emu.exec
 
 import jadx.plugins.emu.exec.model.DexMethod
+import jadx.plugins.emu.exec.model.MethodRef
 
 /**
  * Declared field of a class.
@@ -66,4 +67,11 @@ interface MethodSource {
      * Whether the method is declared `native` (and therefore has no body here).
      */
     fun isNative(classDesc: String, shortId: String): Boolean = false
+
+    /**
+     * The methods [classDesc] declares without a body, `native` and `abstract`. They are not in [methodsOf],
+     * which lists what can run, but reflection sees them: ART's `getDeclaredMethod` returns a native or an
+     * abstract method. The default is none.
+     */
+    fun bodilessMethodsOf(classDesc: String): List<MethodRef> = emptyList()
 }

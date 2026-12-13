@@ -1,5 +1,9 @@
 # Changes
 
+## 0.4.28
+
+Reflection sees a class's methods that have no body. `getDeclaredMethod` and `getMethod` found only methods that can run, so asking an app class for its own `native` method, or an interface for an `abstract` one, threw `NoSuchMethodException`, where ART returns the method; the app's catch path then took the failure branch (an SDK's class initializer gave up on it). `getDeclaredMethods` and `getMethods` list them too. `Method.invoke` of a native goes to the native bridge, as a direct call does, and of an abstract method runs the receiver's own override. A method that is not declared still throws. `MethodSource.bodilessMethodsOf` carries the lookup (the default is none, so a custom source is unchanged). `ReflectBodilessMethodsTest`.
+
 ## 0.4.27
 
 A layered source reports its natives. `isNative` asked for the first layer that has a body for the method, and a native has none, so it was false for every native and the native bridge never ran for an app loaded through a layered source (a fork with a patch layer, or two sources joined with `+`). It now takes the first layer that has the method either way: a layer that gives it a body replaces a native behind it, and one that declares it native keeps it native. This came in with 0.4.22. `LayeredNativeTest`.

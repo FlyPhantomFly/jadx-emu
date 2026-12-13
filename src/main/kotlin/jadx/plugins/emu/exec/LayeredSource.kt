@@ -3,6 +3,7 @@
 package jadx.plugins.emu.exec
 
 import jadx.plugins.emu.exec.model.DexMethod
+import jadx.plugins.emu.exec.model.MethodRef
 
 /**
  * A [MethodSource] that looks things up in [layers] in order, first hit wins, method by method: a patch layer can
@@ -23,6 +24,15 @@ class LayeredSource(val layers: List<MethodSource>) : MethodSource {
         merged { it.methodsOf(classDesc) }
 
     override fun allMethods(): List<DexMethod> = merged { it.allMethods() }
+
+    override fun bodilessMethodsOf(classDesc: String): List<MethodRef> {
+        val seen = HashSet<String>()
+        val out = ArrayList<MethodRef>()
+        // a method a layer gives a body is not bodiless; the first layer to mention a signature decides
+        val withBody = layers.flatMap { it.methodsOf(classDesc) }.mapTo(HashSet()) { it.ref.shortId }
+        for (layer in layers) for (m in layer.bodilessMethodsOf(classDesc)) if (m.shortId !in withBody && seen.add(m.shortId)) out.add(m)
+        return out
+    }
 
     /** The layer in front decides: one that gives the method a body replaces a native behind it, one that declares it native keeps it native. */
     override fun isNative(classDesc: String, shortId: String): Boolean {

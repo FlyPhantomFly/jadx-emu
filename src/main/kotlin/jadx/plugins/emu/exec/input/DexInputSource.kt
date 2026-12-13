@@ -45,6 +45,7 @@ class DexInputSource private constructor(
     private val classes: Map<String, ClassInfo>,
     private val byClass: Map<String, List<DexMethod>>,
     private val nativeMethods: Set<Pair<String, String>>,
+    private val bodiless: Map<String, List<MethodRef>> = emptyMap(),
 ) : MethodSource {
     override fun method(classDesc: String, shortId: String): DexMethod? = byShortId[classDesc to shortId]
     override fun classInfo(classDesc: String): ClassInfo? = classes[classDesc]
@@ -53,6 +54,7 @@ class DexInputSource private constructor(
     override fun methodsOf(classDesc: String): List<DexMethod> = byClass[classDesc].orEmpty()
     override fun isNative(classDesc: String, shortId: String): Boolean = (classDesc to shortId) in nativeMethods
     override fun allMethods(): List<DexMethod> = byShortId.values.toList()
+    override fun bodilessMethodsOf(classDesc: String): List<MethodRef> = bodiless[classDesc].orEmpty()
 
     companion object {
         private val LOG = org.slf4j.LoggerFactory.getLogger(DexInputSource::class.java)
@@ -96,8 +98,9 @@ class DexInputSource private constructor(
             val classInfos = HashMap<String, ClassInfo>()
             val byClass = HashMap<String, List<DexMethod>>()
             val nativeMethods = HashSet<Pair<String, String>>()
-            for (cd in classes) readClass(cd, byShortId, classInfos, byClass, nativeMethods, signaturesOnly)
-            return DexInputSource(byShortId, classInfos, byClass, nativeMethods)
+            val bodiless = HashMap<String, MutableList<MethodRef>>()
+            for (cd in classes) readClass(cd, byShortId, classInfos, byClass, nativeMethods, bodiless, signaturesOnly)
+            return DexInputSource(byShortId, classInfos, byClass, nativeMethods, bodiless)
         }
 
         private fun fromLoader(loader: ICodeLoader, signaturesOnly: Boolean): DexInputSource {
@@ -116,6 +119,7 @@ class DexInputSource private constructor(
             classes: MutableMap<String, ClassInfo>,
             byClass: MutableMap<String, List<DexMethod>>,
             nativeMethods: MutableSet<Pair<String, String>>,
+            bodiless: MutableMap<String, MutableList<MethodRef>>,
             signaturesOnly: Boolean,
         ) {
             val type = cd.type
@@ -151,9 +155,11 @@ class DexInputSource private constructor(
                             }
                             .getOrNull()
                         if (m != null) { methods += m; byShortId[type to m.ref.shortId] = m }
-                        else if ((md.accessFlags and ACC_NATIVE) != 0) {
+                        else {
                             val mref = md.methodRef.apply { load() }
-                            nativeMethods.add(type to "${mref.name}(${mref.argTypes.joinToString("")})${mref.returnType}")
+                            // no code: a native or an abstract method; reflection lists it, nothing can run it here
+                            if (md.codeReader == null) bodiless.getOrPut(type) { ArrayList() }.add(MethodRef(type, mref.name, mref.argTypes, mref.returnType))
+                            if ((md.accessFlags and ACC_NATIVE) != 0) nativeMethods.add(type to "${mref.name}(${mref.argTypes.joinToString("")})${mref.returnType}")
                         }
                     }
                 },
