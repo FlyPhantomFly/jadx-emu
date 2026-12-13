@@ -24,8 +24,14 @@ class LayeredSource(val layers: List<MethodSource>) : MethodSource {
 
     override fun allMethods(): List<DexMethod> = merged { it.allMethods() }
 
-    override fun isNative(classDesc: String, shortId: String): Boolean =
-        layers.firstOrNull { it.method(classDesc, shortId) != null }?.isNative(classDesc, shortId) ?: false
+    /** The layer in front decides: one that gives the method a body replaces a native behind it, one that declares it native keeps it native. */
+    override fun isNative(classDesc: String, shortId: String): Boolean {
+        for (layer in layers) {
+            if (layer.method(classDesc, shortId) != null) return false
+            if (layer.isNative(classDesc, shortId)) return true
+        }
+        return false
+    }
 
     /** The methods [of] lists across the layers, each `class->shortId` from the first layer that has it. */
     private inline fun merged(of: (MethodSource) -> List<DexMethod>): List<DexMethod> {

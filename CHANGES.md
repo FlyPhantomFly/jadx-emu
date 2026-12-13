@@ -1,5 +1,9 @@
 # Changes
 
+## 0.4.27
+
+A layered source reports its natives. `isNative` asked for the first layer that has a body for the method, and a native has none, so it was false for every native and the native bridge never ran for an app loaded through a layered source (a fork with a patch layer, or two sources joined with `+`). It now takes the first layer that has the method either way: a layer that gives it a body replaces a native behind it, and one that declares it native keeps it native. This came in with 0.4.22. `LayeredNativeTest`.
+
 ## 0.4.26
 
 A store the interpreter cannot place, at an unknown index or of an unknown value into a primitive array, makes the array's elements unknown wherever the array is held. Before, only the registers of the current frame were replaced with Unknown, so a copy held in a field or another frame kept its old elements and later reads answered with them. The array and its length stay known. `ArrayAliasTest`.
