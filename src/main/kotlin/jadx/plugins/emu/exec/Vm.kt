@@ -301,7 +301,7 @@ class Vm(
         clinitState[desc] = ClinitState.RUNNING
         try {
             info.superType?.let { ensureClinit(it) }
-            val snap = ctx?.clinitStaticsFor(desc, limits, failClinitOnLimit)
+            val snap = ctx?.clinitStaticsFor(desc, limits, failClinitOnLimit, nativeBridge)
             if (snap != null) {
                 staticsOf(desc).putAll(snap)
                 clinitState[desc] = ClinitState.DONE

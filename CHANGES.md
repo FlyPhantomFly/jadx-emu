@@ -1,5 +1,9 @@
 # Changes
 
+## 0.4.29
+
+A class initializer calls its natives through the native bridge of the VM that triggered it. The initializer ran in its own snapshot VM, built without the bridge, so a `native` call in a `<clinit>` returned Unknown whatever backend was armed. The snapshot VM now takes the calling VM's bridge. `ClinitNativeTest`.
+
 ## 0.4.28
 
 Reflection sees a class's methods that have no body. `getDeclaredMethod` and `getMethod` found only methods that can run, so asking an app class for its own `native` method, or an interface for an `abstract` one, threw `NoSuchMethodException`, where ART returns the method; the app's catch path then took the failure branch (an SDK's class initializer gave up on it). `getDeclaredMethods` and `getMethods` list them too. `Method.invoke` of a native goes to the native bridge, as a direct call does, and of an abstract method runs the receiver's own override. A method that is not declared still throws. `MethodSource.bodilessMethodsOf` carries the lookup (the default is none, so a custom source is unchanged). `ReflectBodilessMethodsTest`.
