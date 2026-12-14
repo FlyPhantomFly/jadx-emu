@@ -30,6 +30,51 @@ interface NativeBridge {
      * @return the result, or an [UnknownVal] if the call cannot be performed
      */
     fun call(className: String, methodName: String, signature: String, args: List<Any?>, receiver: Any? = null): Any?
+
+    /**
+     * Invoke a native method with access to the VM's objects. The engine calls this form. A bridge that has to read or
+     * change the fields of an object argument (or of the receiver) overrides it; the default ignores [objects] and
+     * runs the plain [call].
+     *
+     * A bridge that changes an object's fields writes them through [NativeObjects.set] before it returns. It answers
+     * [UnknownVal] or [NotHandled] only when it changed nothing, so the engine's mark for a call that could not run stays honest.
+     */
+    fun call(className: String, methodName: String, signature: String, args: List<Any?>, receiver: Any?, objects: NativeObjects): Any? =
+        call(className, methodName, signature, args, receiver)
+}
+
+/**
+ * The VM's objects as a native bridge may see them during one call: the declared instance fields of an emulated
+ * object, and a way to read and write them. Values are the engine's own (a reference field holds a [DvmObject], a host
+ * value, an array, a string, or null; a field the VM cannot vouch for reads as [UnknownVal]).
+ */
+class NativeObjects internal constructor(private val vm: Vm) {
+    /**
+     * The instance fields declared by [type] and its emulated superclasses, in declaration order with the superclass
+     * first, or null when the VM's source does not know [type].
+     */
+    fun instanceFields(type: String): List<FieldMeta>? {
+        if (vm.source.classInfo(type) == null) return null
+        val chain = ArrayList<List<FieldMeta>>()
+        var cur: String? = type
+        val seen = HashSet<String>()
+        while (cur != null && seen.add(cur)) {
+            val info = vm.source.classInfo(cur) ?: break
+            chain.add(0, info.fields.filter { !it.isStatic })
+            cur = info.superType
+        }
+        return chain.flatten()
+    }
+
+    /** The value of [field] on [obj]; [UnknownVal] when an earlier call with unknown effects made the object's fields opaque. */
+    fun get(obj: DvmObject, field: jadx.plugins.emu.exec.model.FieldRef): Any? =
+        if (obj.fieldsOpaque) UnknownVal(field.type)
+        else if (obj.fields.containsKey(field.key)) obj.fields[field.key] else defaultValueOf(field.type)
+
+    /** Stores [value] into [field] of [obj], as an `iput` would. */
+    fun set(obj: DvmObject, field: jadx.plugins.emu.exec.model.FieldRef, value: Any?) {
+        obj.fields[field.key] = value
+    }
 }
 
 /**

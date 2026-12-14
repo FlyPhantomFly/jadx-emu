@@ -618,7 +618,7 @@ class Interpreter(private val vm: Vm) {
         val nativeUnexecuted = target == null && vm.source.isNative(ref.declClass, ref.shortId)
         if (nativeUnexecuted && vm.nativeBridge != null) {
             val sig = "(${ref.argTypes.joinToString("")})${ref.returnType}"
-            val nr = vm.nativeBridge.call(ref.declClass.removePrefix("L").removeSuffix(";"), ref.name, sig, args, recv)
+            val nr = vm.nativeBridge.call(ref.declClass.removePrefix("L").removeSuffix(";"), ref.name, sig, args, recv, NativeObjects(vm))
             if (nr !== NotHandled) {
                 val out = try { bothAfters(ref, recv, args, nr) } catch (t: DvmThrowable) { return routeThrow(method, insn.offset, t, frame) }
                 // the bridge contract: an UnknownVal means it could not perform the call
@@ -1206,7 +1206,7 @@ class Interpreter(private val vm: Vm) {
         if (vm.source.isNative(ref.declClass, ref.shortId)) {
             val bridge = vm.nativeBridge ?: return null
             val sig = "(${ref.argTypes.joinToString("")})${ref.returnType}"
-            val r = bridge.call(ref.declClass.removePrefix("L").removeSuffix(";"), ref.name, sig, args, target)
+            val r = bridge.call(ref.declClass.removePrefix("L").removeSuffix(";"), ref.name, sig, args, target, NativeObjects(vm))
             if (r === NotHandled) return null
             return retype(r, ref.returnType)
         }

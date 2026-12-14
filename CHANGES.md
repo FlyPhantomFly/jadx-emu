@@ -1,5 +1,9 @@
 # Changes
 
+## 0.4.32
+
+A native bridge can reach the objects a native is called with. `NativeBridge` has a second `call` that also receives `NativeObjects`: the declared instance fields of an emulated class (superclass first), and a read and a write of a field of an object. A bridge that marshals an object copies its fields in before the native runs and writes the changed ones back, so what the native did is visible to the emulated caller as on a device. The plain `call` stays and is the default, so existing bridges run unchanged. `NativeObjectsTest`.
+
 ## 0.4.31
 
 A VM that has not started a run has no deadline. The deadline started at 0, so `deadlineExceeded()` was true for a VM that had run nothing through `invoke`, even with `maxMillis=0` (no limit), and the unpacker reported a run as cut off by a 0 ms limit. `DeadlineTest`.
