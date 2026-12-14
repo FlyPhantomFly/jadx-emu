@@ -109,7 +109,7 @@ class Vm(
     internal fun markArrayElementsUnknown(a: Any): Boolean = unknownElementArrays.add(a)
     private var depth = 0
     private var active = 0
-    private var deadline = 0L
+    private var deadline = Long.MAX_VALUE
 
     private fun newDeadline(): Long = if (limits.maxMillis <= 0) Long.MAX_VALUE else System.nanoTime() + limits.maxMillis * 1_000_000
 

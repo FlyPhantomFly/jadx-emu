@@ -1,5 +1,9 @@
 # Changes
 
+## 0.4.31
+
+A VM that has not started a run has no deadline. The deadline started at 0, so `deadlineExceeded()` was true for a VM that had run nothing through `invoke`, even with `maxMillis=0` (no limit), and the unpacker reported a run as cut off by a 0 ms limit. `DeadlineTest`.
+
 ## 0.4.30
 
 A bundle is read as an app. An `.apks`, `.xapk` or `.apkm` file is a zip of apks with no `classes.dex` of its own, so the engine's source was empty (0 methods) and a WARN asked for the base apk. The code of the base apk, then of each split that has any, is now loaded, with the base winning a duplicate class as on a device. A zip that has its own `classes*.dex` is read as before. `BundleInputTest`.
