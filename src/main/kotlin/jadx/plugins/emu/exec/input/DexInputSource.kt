@@ -65,7 +65,8 @@ class DexInputSource private constructor(
         private val PAYLOAD_OPS = setOf(Opcode.FILL_ARRAY_DATA, Opcode.PACKED_SWITCH, Opcode.SPARSE_SWITCH)
 
         /**
-         * Load all code from [input], which may be a `.dex` file or a zip/apk containing `classes*.dex` entries.
+         * Load all code from [input], which may be a `.dex` file, a zip/apk containing `classes*.dex` entries, or a bundle
+         * (`.apks`, `.xapk`, `.apkm`) of apks, whose dex is read base apk first.
          */
         fun load(input: File): DexInputSource = load(listOf(input))
 
@@ -251,13 +252,30 @@ class DexInputSource private constructor(
         private fun dexPaths(input: File): Pair<List<Path>, () -> Unit> {
             if (!isZip(input)) return listOf(input.toPath()) to {}
             val temp = ArrayList<File>()
+            fun spill(i: java.io.InputStream): Path {
+                val f = File.createTempFile("jdex-", ".dex")
+                f.outputStream().use { o -> i.copyTo(o) }
+                temp += f
+                return f.toPath()
+            }
             ZipFile(input).use { zip ->
-                zip.entries().asSequence().filter { DEX_NAME.matches(it.name) }
-                    .sortedBy { dexIndex(it.name) }
-                    .forEach { e ->
-                    val f = File.createTempFile("jdex-", ".dex")
-                    zip.getInputStream(e).use { i -> f.outputStream().use { o -> i.copyTo(o) } }
-                    temp += f
+                val own = zip.entries().asSequence().filter { DEX_NAME.matches(it.name) }.sortedBy { dexIndex(it.name) }.toList()
+                if (own.isNotEmpty()) {
+                    own.forEach { e -> zip.getInputStream(e).use { spill(it) } }
+                } else {
+                    // a bundle (.apks, .xapk, .apkm) is a zip of apks: the base apk's dex first, then each split that has any
+                    val apks = zip.entries().asSequence().filter { !it.isDirectory && it.name.endsWith(".apk") }
+                        .sortedWith(compareBy({ if (it.name.substringAfterLast('/') == "base.apk") 0 else 1 }, { it.name })).toList()
+                    for (apk in apks) {
+                        java.util.zip.ZipInputStream(zip.getInputStream(apk)).use { z ->
+                            val dexes = ArrayList<Pair<String, ByteArray>>()
+                            while (true) {
+                                val e = z.nextEntry ?: break
+                                if (DEX_NAME.matches(e.name)) dexes += e.name to z.readBytes()
+                            }
+                            dexes.sortedBy { dexIndex(it.first) }.forEach { (_, bytes) -> spill(bytes.inputStream()) }
+                        }
+                    }
                 }
             }
             return temp.map { it.toPath() } to { temp.forEach { it.delete() } }

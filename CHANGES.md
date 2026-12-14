@@ -1,5 +1,9 @@
 # Changes
 
+## 0.4.30
+
+A bundle is read as an app. An `.apks`, `.xapk` or `.apkm` file is a zip of apks with no `classes.dex` of its own, so the engine's source was empty (0 methods) and a WARN asked for the base apk. The code of the base apk, then of each split that has any, is now loaded, with the base winning a duplicate class as on a device. A zip that has its own `classes*.dex` is read as before. `BundleInputTest`.
+
 ## 0.4.29
 
 A class initializer calls its natives through the native bridge of the VM that triggered it. The initializer ran in its own snapshot VM, built without the bridge, so a `native` call in a `<clinit>` returned Unknown whatever backend was armed. The snapshot VM now takes the calling VM's bridge. `ClinitNativeTest`.
